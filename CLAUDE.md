@@ -85,7 +85,8 @@ any new write to either ECU,** and only with exact bytes captured from a real to
    sessions, flashing.
 2. **ABS: reads, plus the writes the maintainer asked for,** all on 12 Dec 2026:
    - Clear codes, `14 FF FF`, behind a confirm.
-   - Pump run, `31 25 08 FA`, behind a confirm, and only if 21 43 shows all four wheels still.
+   - Pump run, `31 25 08 FA`, behind a confirm, and only if 21 43 shows all four wheels still
+     (each `7C 00` or `82 00`, nothing else).
    - In the Bleed bench, and only with all four wheels still: power bleed start
      `31 22 04 00 49 C4` + 8 x `00`, power bleed stop `31 22 04 00 40 00` + 8 x `00`, and the four
      modulator bleed steps `31 22 11`..`14 00 C0 7D 00 BB` + 6 x `00`, 2.3 s apart. The stop
@@ -167,6 +168,19 @@ any new write to either ECU,** and only with exact bytes captured from a real to
     byte 15 isn't EGR, as discovery2-diag's map guesses, and the launcher doesn't show EGR.
   - `61 1D` byte 17 fell from 41 to 20 as the engine warmed, which fits the wastegate control.
 
+## A second Defender (Wabco, Germany)
+
+Reported on 19 Dec 2026 by its owner, stoeppke, in fredd589/td5-launcher#15 and
+Leijoma/discovery2-diag#6. Read with their own read-only script and a scope, not with this launcher.
+
+- **`21 43` at a stop:** each wheel reads `7C 00` or `82 00`, and never all four `7C 00` in about 2,170
+  readings. Turned slowly by hand, a wheel read `83 00` and up. The still check used to want `7C 00` on
+  all four, so the pump run and bleeds would always have refused on that vehicle.
+- **`21 43` order:** front pair, then rear pair, low byte first.
+- **`21 50` order:** FR, RL, FL, RR. Settled on a Discovery 2 V8 by unplugging the sensors one at a time
+  (Leijoma/discovery2-diag#3), and front or rear agrees on this Defender. It isn't `21 43`'s order.
+- **`21 47` and `21 11`** are 12 bytes, as on the reference Defender (16 on a Discovery 2).
+
 ## Not yet confirmed
 
 - Whether a Defender's Wabco unit accepts `31 25 08 FA` (proven on a Discovery 2 only), and whether
@@ -177,8 +191,8 @@ any new write to either ECU,** and only with exact bytes captured from a real to
 - Scales and order:
   - `21 50` at ×0.019 V.
   - `21 44` byte 12 at ×1/16 for the battery.
-  - `21 43` wheel speeds: `7C 00` means still.
-  - Wheel order assumed FR, FL, RR, RL, from Discovery 2 notes.
+  - `21 43` order within each pair. Front pair then rear pair is confirmed (second Defender, above);
+    right before left is assumed. So is its scale, roughly 0.1 Hz of sensor frequency per count.
 - Which bit of `21 42`/`21 48` is the shuttle valve switch.
 - That `61 1D` byte 17 is the wastegate control and `61 1C` word 6 is the air mass sensor voltage.
   The page marks both as unconfirmed. Only idle data exists so far.

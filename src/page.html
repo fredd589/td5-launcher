@@ -1605,7 +1605,7 @@ function renderLive(st) {
           `<span class="turned">${v && v.turned ? "has turned" : ""}</span></span></div>`;
       }).join("") + "</div>" +
       '<p class="note" style="font-size:13px;margin-top:6px">2.0 to 2.4 V at rest is normal. Turn each wheel and check ' +
-      "it gets marked. The wheel order is from Discovery 2 notes.</p>"
+      "it gets marked. Front and rear are confirmed on a Defender; left and right come from a Discovery 2.</p>"
     : '<p class="note">Waiting.</p>');
   const sw = live ? live.switches.map((x) =>
     `<div class="kv"><span>Switches ${esc(x.lid)}${x.flipped.length ? `, changed: ${esc(x.flipped.join(", "))}` : ""}</span>` +
