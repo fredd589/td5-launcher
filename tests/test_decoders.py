@@ -42,6 +42,51 @@ def test_wabco_reads_only_the_16_byte_block(launcher):
     assert launcher.decode_wabco("00" * 16 + "ffff") == []
 
 
+# --- wheel speeds and sensor volts (21 43, 21 50) -------------------------------------------
+
+@pytest.mark.parametrize("speeds,still", [
+    ("7c 00 7c 00 7c 00 7c 00", True),       # the reference Defender and a Discovery 2
+    ("82 00 7c 00 82 00 82 00", True),       # the four patterns a second Defender gave at a stop
+    ("7c 00 7c 00 82 00 82 00", True),
+    ("82 00 82 00 7c 00 7c 00", True),
+    ("82 00 82 00 82 00 82 00", True),
+    ("83 00 82 00 82 00 82 00", False),      # that Defender's wheel, turned slowly by hand
+    ("7c 00 7c 00 7c 00 85 00", False),
+    ("7c 01 7c 00 7c 00 7c 00", False),      # the high byte counts too
+    ("00 00 7c 00 7c 00 7c 00", False),      # no reading isn't proof of standing still
+    ("7d 00 7c 00 7c 00 7c 00", False),
+    ("7c 00 7c 00 7c 00", False),            # a short answer
+    ("7c 00 7c 00 7c 00 7c 00 7c 00", False),
+    ("", False),
+    (None, False),
+])
+def test_wheels_still_gate(launcher, speeds, still):
+    """The check in front of the pump run and the bleeds, as the helpers run it."""
+    ns = {}
+    exec(launcher.WHEELS_STILL, ns)
+    assert ns["wheels_still"](speeds) is still
+    if speeds and len(H(speeds)) == 8:       # the live view has to agree with it
+        tools = launcher.AbsTools()
+        tools._take_frame({"t": 0, "43": speeds})
+        live = tools._live_locked()
+        assert live["still"] is still
+        assert bool(tools.turned) is not still
+
+
+def test_volts_and_speeds_use_their_own_wheel_order(launcher):
+    tools = launcher.AbsTools()
+    # one byte of volts and one wheel's speed out of line at a time, so a swap can't hide
+    volts = ["front right", "rear left", "front left", "rear right"]     # unplug test, Discovery 2
+    speeds = ["front right", "front left", "rear right", "rear left"]    # front pair, then rear pair
+    for i in range(4):
+        b50, b43 = bytearray(H("72727272")), bytearray(H("7c007c007c007c00"))
+        b50[i], b43[2 * i] = 0, 0xA5
+        tools._take_frame({"t": i, "50": b50.hex(" "), "43": b43.hex(" ")})
+        live = tools._live_locked()
+        assert [s["wheel"] for s in live["sensors"] if not s["ok"]] == [volts[i]]
+        assert [s["wheel"] for s in live["speeds"] if s["turning"]] == [speeds[i]]
+
+
 # --- decode_ecu_info ------------------------------------------------------------------------
 
 def reference_21_32():

@@ -380,6 +380,12 @@ def check_pump(run):
     assert own_payloads(run).count(ABS_PUMP) == 1
 
 
+def check_pump_still82(run):
+    r = run.result["result"]
+    assert r and r.get("done") and r["speeds"] == "82 00 7c 00 82 00 82 00", run.result
+    assert own_payloads(run).count(ABS_PUMP) == 1
+
+
 def check_live(run):
     r = run.result["result"]
     assert r and r.get("stopped"), run.result
@@ -494,6 +500,12 @@ CONFIGS = {
     "ABS pump run, wheels turning": dict(
         fake="serial-wabco", allows=abs_allows("pump"), run=run_abs_tool("pump"), check=check_pump_moving,
         wabco_mode="moving", plan=[]),
+    "ABS pump run, still wheels reading 82": dict(
+        fake="serial-wabco", allows=abs_allows("pump"), run=run_abs_tool("pump"), check=check_pump_still82,
+        wabco_mode="still82", plan=[]),
+    "ABS pump run, a wheel creeping": dict(
+        fake="serial-wabco", allows=abs_allows("pump"), run=run_abs_tool("pump"), check=check_pump_moving,
+        wabco_mode="creep", plan=[]),
     "engine output tests": dict(
         fake="serial-td5", allows=engine_allows_in("outputs"), run=run_bench("engine", ENGINE_TEST_NAMES),
         check=check_engine_outputs),
@@ -513,6 +525,12 @@ CONFIGS = {
     "ABS bleed, wheels turning": dict(
         fake="serial-wabco", allows=abs_allows("bleed"), run=run_bench("abs", ["power_bleed", "modulator_bleed"]),
         check=check_bleed_moving, wabco_mode="moving", plan=[]),
+    "ABS bleed, still wheels reading 82": dict(
+        fake="serial-wabco", allows=abs_allows("bleed"), run=run_bench("abs", ["power_bleed", "modulator_bleed"]),
+        check=check_bleed, wabco_mode="still82", plan=[]),
+    "ABS bleed, a wheel creeping": dict(
+        fake="serial-wabco", allows=abs_allows("bleed"), run=run_bench("abs", ["power_bleed", "modulator_bleed"]),
+        check=check_bleed_moving, wabco_mode="creep", plan=[]),
     "Dashboard, engine": dict(
         fake="serial-wabco", allows=engine_allows, units=DASHBOARD_UNITS, env=DASHBOARD_ENV,
         run=run_dashboard("motor", DASHBOARD_ENGINE_BUTTONS),

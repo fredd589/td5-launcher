@@ -1424,7 +1424,19 @@ ABS = AbsCheck()
 #   watch  reads only: 21 47 current faults, 21 50 wheel sensor volts, 21 44 supply, 21 42/48
 #          switch blocks, 21 43 wheel speeds. These are the ones the Defender's unit answers
 #          (it refuses 21 54, 21 56 and 21 58), so the session stays up.
-ABS_TOOL_HELPER = PORT_GUARD + r"""
+# 21 43 gives each wheel two bytes, low byte first. A still wheel reads 7C 00 (the reference Defender
+# and a Discovery 2), or either 7C 00 or 82 00 (a second Defender, 2026: about 2,170 readings, never
+# all four at 7C). Turned slowly by hand it read 83 and up. Only those two values count as still: a
+# zero, or anything else, isn't proof that the vehicle is standing still. The pump run and the bleeds
+# depend on this, so don't widen it without readings from a vehicle.
+ABS_STILL = (bytes.fromhex("7c00"), bytes.fromhex("8200"))
+WHEELS_STILL = f"STILL = {ABS_STILL!r}\n" + r"""
+def wheels_still(speeds):            # the 21 43 data as hex, or None if there was no answer
+    data = bytes.fromhex(speeds or "")
+    return len(data) == 8 and all(data[i:i + 2] in STILL for i in range(0, 8, 2))
+"""
+
+ABS_TOOL_HELPER = PORT_GUARD + WHEELS_STILL + r"""
 import json, signal, sys, time
 from d2diag.kline import KLine
 from d2diag.kwp2000 import KWP2000, NegativeResponse
@@ -1434,7 +1446,6 @@ from d2diag.slabs import SLABS_ADDRESS, Slabs
 MODE = sys.argv[2]
 READS = {0x81, 0x82, 0x1A, 0x21, 0x3E, 0x20}
 EXTRA = {"clear": {bytes.fromhex("14ffff")}, "pump": {bytes.fromhex("312508fa")}, "watch": set()}[MODE]
-STANDSTILL = "7c 00 7c 00 7c 00 7c 00"   # 21 43 with the wheels still (the reference Defender and a D2)
 
 def ok(payload):
     return bool(payload) and (payload[0] in READS or payload in EXTRA)
@@ -1527,7 +1538,7 @@ def main(port):
             time.sleep(0.5)
         elif MODE == "pump":
             out["speeds"] = read(s, 0x43)
-            if out["speeds"] != STANDSTILL:
+            if not wheels_still(out["speeds"]):
                 out["refused"] = "standstill"
             else:
                 print("progress: Running the ABS pump", flush=True)
@@ -1553,13 +1564,15 @@ if __name__ == "__main__":
     say("ABSTOOL", result)
 """
 
-ABS_SENSOR_ORDER = ("front right", "front left", "rear right", "rear left")  # 21 50, D2 notes
+# The two blocks list the wheels in different orders. 21 50 (volts): each sensor unplugged in turn on a
+# Discovery 2, and front or rear confirmed on a second Defender. 21 43 (speeds): front pair then rear
+# pair on that Defender, one axle turned at a time; left and right within a pair are still assumed.
+ABS_VOLT_ORDER = ("front right", "rear left", "front left", "rear right")
+ABS_SPEED_ORDER = ("front right", "front left", "rear right", "rear left")
 ABS_SENSOR_V = 0.019          # 0x72 = 2.17 V (discovery2-diag, read off the factory tool)
 ABS_SENSOR_OK = (1.9, 2.5)    # Wabco: 2.0 to 2.4 V at rest, with a little margin for the scale
-# 21 43: two bytes a wheel. 7C 00 with the wheels still (the reference Defender and a D2, where the factory
-# tool shows it as 1.7 km/h, its floor). The scale and the wheel order aren't known for sure, so
-# the live view only says still or turning, and which wheels have turned since it started.
-ABS_STILL = bytes.fromhex("7c00")
+# 21 43's scale isn't known for sure (the factory tool shows 7C 00 as 1.7 km/h, its floor), so the live
+# view only says still or turning, and which wheels have turned since it started.
 
 
 def _bits(hexstr):
@@ -1597,16 +1610,16 @@ class AbsTools:
         if len(b50) >= 4:
             out["sensors"] = [{"wheel": w, "volts": round(b * ABS_SENSOR_V, 2),
                                "ok": ABS_SENSOR_OK[0] <= b * ABS_SENSOR_V <= ABS_SENSOR_OK[1]}
-                              for w, b in zip(ABS_SENSOR_ORDER, b50[:4])]
+                              for w, b in zip(ABS_VOLT_ORDER, b50[:4])]
         b44 = _bits(f.get("44"))
         if len(b44) >= 14:
             out["supply"] = round(b44[12] / 16, 1)
         b43 = _bits(f.get("43"))
         if len(b43) >= 8:
             words = [b43[i:i + 2] for i in range(0, 8, 2)]
-            out["still"] = all(w == ABS_STILL for w in words)
-            out["speeds"] = [{"wheel": w, "raw": v.hex(" ").upper(), "turning": v != ABS_STILL,
-                              "turned": w in self.turned} for w, v in zip(ABS_SENSOR_ORDER, words)]
+            out["still"] = all(w in ABS_STILL for w in words)
+            out["speeds"] = [{"wheel": w, "raw": v.hex(" ").upper(), "turning": v not in ABS_STILL,
+                              "turned": w in self.turned} for w, v in zip(ABS_SPEED_ORDER, words)]
         for lid in ("42", "48"):
             out["switches"].append({"lid": f"21 {lid}", "raw": (f.get(lid) or "-").upper(),
                                     "flipped": sorted(self.flipped.get(lid, set()))})
@@ -1617,8 +1630,8 @@ class AbsTools:
             if self.first is None:
                 self.first = frame
             b43 = _bits(frame.get("43"))
-            for w, i in zip(ABS_SENSOR_ORDER, range(0, 8, 2)):
-                if len(b43) >= i + 2 and b43[i:i + 2] != ABS_STILL:
+            for w, i in zip(ABS_SPEED_ORDER, range(0, 8, 2)):
+                if len(b43) >= i + 2 and b43[i:i + 2] not in ABS_STILL:
                     self.turned.add(w)
             prev = self.frame
             self.frame = frame
@@ -2829,7 +2842,7 @@ if __name__ == "__main__":
     say("END", result)
 """
 
-ABS_BENCH_HELPER = PORT_GUARD + BENCH_COMMON + r"""
+ABS_BENCH_HELPER = PORT_GUARD + BENCH_COMMON + WHEELS_STILL + r"""
 import json, signal, sys, time
 from d2diag.kline import KLine
 from d2diag.kwp2000 import KWP2000, NegativeResponse
@@ -2842,7 +2855,6 @@ POWER_START = H("3122 0400 49c4") + bytes(8)
 POWER_STOP = H("3122 0400 4000") + bytes(8)
 MODULATOR = [H("3122") + bytes([sub]) + H("00c07d00bb") + bytes(6) for sub in (0x11, 0x12, 0x13, 0x14)]
 WRITES = {POWER_START, POWER_STOP, *MODULATOR}
-STANDSTILL = "7c 00 7c 00 7c 00 7c 00"   # 21 43 with the wheels still
 POWER_MAX = 10.0    # seconds: the stop goes out by then if nobody presses Stop sooner
 STEP_GAP = 2.3      # seconds between modulator bleed steps, the factory tool's cadence
 IDLE_LIMIT = 300
@@ -2891,7 +2903,7 @@ def send(kwp, payload):
 
 def power_bleed(s, kwp):
     out = {"cmd": "power_bleed", "speeds": speeds(s)}
-    if out["speeds"] != STANDSTILL:
+    if not wheels_still(out["speeds"]):
         out["refused"] = "standstill"
         return out
     say("BUSY", {"cmd": "power_bleed", "max": POWER_MAX})
@@ -2936,7 +2948,7 @@ def power_bleed(s, kwp):
 
 def modulator_bleed(s, kwp):
     out = {"cmd": "modulator_bleed", "speeds": speeds(s), "steps": []}
-    if out["speeds"] != STANDSTILL:
+    if not wheels_still(out["speeds"]):
         out["refused"] = "standstill"
         return out
     say("BUSY", {"cmd": "modulator_bleed", "steps": len(MODULATOR)})
@@ -2968,7 +2980,7 @@ def main(port):
             out["error"] = f"No answer from the ABS unit ({type(e).__name__})."
             return out
         sp = speeds(s)
-        say("READY", {"speeds": sp, "still": sp == STANDSTILL})
+        say("READY", {"speeds": sp, "still": wheels_still(sp)})
         last, fails = time.monotonic(), 0
         while True:
             cmd = next_command(1.5)
@@ -2985,7 +2997,7 @@ def main(port):
                 return out
             sp = speeds(s)                # a read every 1.5 s also keeps the session open
             fails = 0 if sp else fails + 1
-            say("STATUS", {"speeds": sp, "still": sp == STANDSTILL})
+            say("STATUS", {"speeds": sp, "still": wheels_still(sp)})
             if fails >= 3:
                 out["error"] = "The ABS unit stopped answering."
                 return out
@@ -5534,7 +5546,7 @@ function renderLive(st) {
           `<span class="turned">${v && v.turned ? "has turned" : ""}</span></span></div>`;
       }).join("") + "</div>" +
       '<p class="note" style="font-size:13px;margin-top:6px">2.0 to 2.4 V at rest is normal. Turn each wheel and check ' +
-      "it gets marked. The wheel order is from Discovery 2 notes.</p>"
+      "it gets marked. Front and rear are confirmed on a Defender; left and right come from a Discovery 2.</p>"
     : '<p class="note">Waiting.</p>');
   const sw = live ? live.switches.map((x) =>
     `<div class="kv"><span>Switches ${esc(x.lid)}${x.flipped.length ? `, changed: ${esc(x.flipped.join(", "))}` : ""}</span>` +

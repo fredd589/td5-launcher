@@ -2,6 +2,8 @@
 on 12 Dec 2026 (real answers from the Dashboard's raw log). Echoes every write like a KKL cable.
 
 FAKE_WABCO_MODE: normal | refuse (pump run and bleeds refused) | moving (wheel speeds not still) |
+                 still82 (still, but three wheels read 82 as a second Defender's do) |
+                 creep (one wheel just above still) |
                  wiggle (current faults and a switch bit come and go) | silent
 FAKE_WABCO_STATE: json file that remembers a clear between runs.
 FAKE_SERIAL_LOG: every frame written is appended here.
@@ -83,6 +85,10 @@ class FakeSerial(SerialBase):
             return H("c1578f")
         if key == "21 43" and MODE == "moving":
             return H("6143900080007c007c00")
+        if key == "21 43" and MODE == "still82":
+            return H("614382007c0082008200")
+        if key == "21 43" and MODE == "creep":
+            return H("61438200830082008200")
         if key == "21 43" and MODE == "wiggle":
             return H("61437c00a5007c007c00") if (FakeSerial.reads // 6) % 2 else ANSWERS[key]
         if key in ANSWERS:
