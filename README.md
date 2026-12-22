@@ -5,7 +5,7 @@ the lines of a Nanocom. It runs on a Raspberry Pi with the official 7" touchscre
 vehicle through a cheap KKL USB cable on the diagnostic socket. It reads and clears fault codes,
 runs output tests and the ABS bleed, shows live engine data and keeps a history of every read.
 
-**[Try the demo in your browser](https://freddiedavis.github.io/td5-launcher/demo/)**: the real
+**[Try the demo in your browser](https://fredd589.github.io/td5-launcher/demo/)**: the real
 screens, answering from a recording of a simulated Defender. Nothing to install, and nothing is
 sent anywhere.
 
@@ -20,9 +20,9 @@ sent anywhere.
 
 ## Supported vehicles
 
-- **Defender Td5:** tested on a 1999 Defender with an early engine ECU. All the reads and the
-  engine fault clear work. Not tried on a Defender yet: the engine output tests and injector
-  click, and the ABS clear codes, pump run and bleeds.
+- **Defender Td5:** tested on a 1999 Defender with an early engine ECU. All the reads, the
+  engine fault clear and the ABS clear codes work. Not tried on a Defender yet: the engine output
+  tests and injector click, and the ABS pump run and bleeds.
 - **Discovery 2 Td5:** not tried with this launcher yet. It has the same engine ECU family and a
   Wabco ABS unit too. The bytes for the output tests, injector click, ABS clear codes, pump run
   and bleeds are discovery2-diag's captures from the factory tool on a Discovery 2 Td5.
