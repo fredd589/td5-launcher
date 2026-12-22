@@ -66,7 +66,7 @@ from later (see Updating the launcher).
 
 ```bash
 mkdir -p ~/td5-launcher
-git clone https://github.com/freddiedavis/td5-launcher.git ~/td5-launcher/repo
+git clone https://github.com/fredd589/td5-launcher.git ~/td5-launcher/repo
 cp ~/td5-launcher/repo/launcher.py ~/td5-launcher/
 ```
 

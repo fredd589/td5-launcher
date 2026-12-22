@@ -5,7 +5,7 @@ the lines of a Nanocom. It runs on a Raspberry Pi with the official 7" touchscre
 vehicle through a cheap KKL USB cable on the diagnostic socket. It reads and clears fault codes,
 runs output tests and the ABS bleed, shows live engine data and keeps a history of every read.
 
-**[Try the demo in your browser](https://freddiedavis.github.io/td5-launcher/demo/)**: the real
+**[Try the demo in your browser](https://fredd589.github.io/td5-launcher/demo/)**: the real
 screens, answering from a recording of a simulated Defender. Nothing to install, and nothing is
 sent anywhere.
 

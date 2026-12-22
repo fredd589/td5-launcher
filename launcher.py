@@ -7846,7 +7846,7 @@ FIRA_WOFF = {
 
 FONT_NOTICE = ("/* Fira Sans, embedded below: copyright (c) 2012-2015 The Mozilla Foundation and Telefonica S.A., "
                "licensed under the SIL Open Font License 1.1 (https://openfontlicense.org). Full text: LICENSES/"
-               "OFL-1.1-FiraSans.txt at https://github.com/freddiedavis/td5-launcher */")
+               "OFL-1.1-FiraSans.txt at https://github.com/fredd589/td5-launcher */")
 
 
 def font_css():

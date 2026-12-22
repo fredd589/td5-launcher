@@ -186,7 +186,7 @@ fi
 
 step "7. Launcher updates from GitHub"
 REPO="$L/repo"
-REPO_URL=${TD5_REPO:-https://github.com/freddiedavis/td5-launcher.git}
+REPO_URL=${TD5_REPO:-https://github.com/fredd589/td5-launcher.git}
 BRANCH=${TD5_BRANCH:-main}
 KEY="$HOME/.ssh/td5_launcher_deploy"
 UPDATES="not set up (see step 7)"

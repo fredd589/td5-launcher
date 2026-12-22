@@ -28,7 +28,7 @@ EPISODE_CAP_MS = 12000    # a job plays back in at most this long (the ABS unit'
                           # a power bleed left to run, ~11 s, plays at its real speed)
 GAUGE_START_CAP_MS = 3000
 GAUGE_LOOP_MS = 40000
-GITHUB = "https://github.com/freddiedavis/td5-launcher.git"
+GITHUB = "https://github.com/fredd589/td5-launcher.git"
 
 
 def page_html(root=ROOT):

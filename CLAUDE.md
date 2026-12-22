@@ -3,7 +3,7 @@
 A free (GPL-3.0-or-later) diagnostic tool for the Land Rover Defender Td5 and Discovery 2 Td5. It
 runs on a Raspberry Pi with the official touchscreen and talks to the vehicle through a KKL cable.
 It's for diagnosis, not an in-car display: reading and clearing fault codes and running checks come
-first. The maintainer (freddiedavis) is an experienced IT engineer (Linux, networking): explain car
+first. The maintainer (fredd589) is an experienced IT engineer (Linux, networking): explain car
 and protocol specifics, not shell basics. It was built on, and tested against, the maintainer's
 1999 Defender: "the reference Defender" below.
 
