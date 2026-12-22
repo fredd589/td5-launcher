@@ -195,6 +195,11 @@
   .changes .at { color:var(--muted); font-variant-numeric:tabular-nums; min-width:38px; }
   .changes .came { color:var(--stop); font-weight:700; }
   .changes .went { color:var(--go); font-weight:700; }
+  /* what's changed since the last check */
+  .diff { margin:0 0 8px; padding:6px 10px; border-left:4px solid var(--bronze); border-radius:0 8px 8px 0; background:var(--alloy); }
+  .diff h3, .fc-body .diff h3, .verdict .diff h3 { margin:0; font-size:14px; font-weight:700; color:var(--muted); }
+  .diff .changes { margin-top:2px; font-size:15px; }
+  .diff .changes li > :first-child { flex:none; }
   .kv { display:flex; justify-content:space-between; gap:10px; margin:4px 0; font-size:15px; }
   .kv b { font-variant-numeric:tabular-nums; }
   .bitsraw { font-family:ui-monospace, monospace; font-size:14px; }
@@ -249,6 +254,13 @@
   .hist-acts .btn { flex:1; min-height:46px; padding:0 8px; }
   .hist-msg { min-height:21px; margin:0; font-size:14px; }
   .st-list { display:flex; flex-direction:column; gap:8px; }
+  .drop { display:grid; grid-template-columns:104px 1fr; gap:14px; padding:10px 14px 10px 12px;
+          border:2px solid var(--rivet); border-radius:12px; }
+  .drop .lamp { align-self:start; }
+  .drop h2 { margin:0; font-size:18px; font-weight:800; }
+  .drop p { margin:2px 0 0; font-size:15px; }
+  .drop .fine { font-size:13.5px; color:var(--muted); }
+  .drop pre { margin-top:6px; padding:6px 10px; max-height:110px; }
   .st-row { display:grid; grid-template-columns:1fr 100px auto; align-items:center; gap:14px; padding:8px 12px 8px 16px;
             border:2px solid var(--rivet); border-radius:12px; }
   .st-row h2 { margin:0; font-size:18px; font-weight:800; }
@@ -805,7 +817,10 @@
     <div class="panel-head">
       <button type="button" class="btn back">Back</button>
       <h1>History</h1>
-      <button type="button" class="btn" id="open-storage">Storage</button>
+      <div class="head-btns">
+        <button type="button" class="btn" id="open-drops">Lost connections</button>
+        <button type="button" class="btn" id="open-storage">Storage</button>
+      </div>
     </div>
     <div class="hist">
       <div class="hist-side">
@@ -824,6 +839,16 @@
         <p class="note hist-msg" id="hist-msg" role="status"></p>
       </div>
     </div>
+  </section>
+
+  <section id="drops" class="panel work" hidden>
+    <div class="panel-head">
+      <button type="button" class="btn back">Back</button>
+      <h1>Lost connections</h1>
+      <span></span>
+    </div>
+    <p class="note">When a working connection drops, the Pi checks its own power and the USB cable. Nothing extra is sent to the vehicle.</p>
+    <div class="st-list" id="drop-list"></div>
   </section>
 
   <section id="storage" class="panel work" hidden>
@@ -978,7 +1003,7 @@ const REOPEN = {
   brake: () => openBrake(), ecu: () => openEcu(), outputs: () => openBench("engine"), bleed: () => openBench("abs"),
   gauges: () => openGauges(), network: () => openNetwork(), updates: () => openUpdates(),
   abslive: () => openAbsLive(), abstool: () => openAbsJob(absJob), history: () => openHistory(),
-  storage: () => openStorage(), vehicle: () => openVehicle(),
+  storage: () => openStorage(), drops: () => openDrops(), vehicle: () => openVehicle(),
 };
 let here = "chooser", backing = null;
 const cameFrom = {};
@@ -995,7 +1020,7 @@ function show(which) {
     here = which;
   }
   for (const id of ["chooser", "gauges", "network", "brake", "abs", "abstool", "abslive", "ecu", "faults", "quick",
-                    "outputs", "bleed", "updates", "history", "storage", "vehicle", "message"]) $("#" + id).hidden = which !== id;
+                    "outputs", "bleed", "updates", "history", "drops", "storage", "vehicle", "message"]) $("#" + id).hidden = which !== id;
   // Leaving a bench's screen lets go of its unit (the Pi also does after 20 s unseen).
   if (bench.key && which !== (bench.key === "engine" ? "outputs" : "bleed")) {
     api(`/api/bench/${bench.key}/disconnect`, "POST").catch(() => {});
@@ -1364,6 +1389,28 @@ function faultList(block) {
     `<li${f.kind ? ' class="hl"' : ""}><span class="code">${esc(f.code)}</span><span>${esc(f.text)}</span></li>`).join("") + "</ul>";
 }
 
+/* ---- what's changed since the last check on the same unit ---- */
+// Worked out by the Pi when it saves a check. Green is a fault that went away.
+const CHANGES = [["new", "New", "new"], ["back", "Back again", "back again"], ["current", "Now current", "now current"],
+                 ["stored", "Now only stored", "now only stored"], ["gone", "Gone", "gone"]];
+const anyChanges = (ch) => CHANGES.some(([k]) => (ch[k] || []).length);
+const sinceWhen = (ch) => (ch.since.cleared ? "the codes were cleared on " : "the check on ") + fmtWhen(ch.since.at) +
+  (ch.since.clock_ok ? "" : " (time not confirmed)");
+function changesHtml(ch) {
+  if (!ch) return "";
+  if (ch.first) return '<p class="fine">The first check saved for this unit. The next one will show what\'s changed.</p>';
+  if (!anyChanges(ch)) return `<div class="diff"><h3>Nothing has changed since ${esc(sinceWhen(ch))}</h3></div>`;
+  return `<div class="diff"><h3>Since ${esc(sinceWhen(ch))}</h3><ul class="changes">` +
+    CHANGES.flatMap(([k, word]) => (ch[k] || []).map((f) =>
+      `<li><span class="${k === "gone" || k === "stored" ? "went" : "came"}">${word}</span>` +
+      `<span>${esc([f.code, f.text].filter(Boolean).join(" "))}</span></li>`)).join("") + "</ul></div>";
+}
+function changesShort(ch) {
+  if (!ch || ch.first) return "";
+  return anyChanges(ch) ? ` ${CHANGES.filter(([k]) => (ch[k] || []).length).map(([k, , w]) => `${ch[k].length} ${w}`).join(", ")} since the last check.`
+    : " No change since the last check.";
+}
+
 const ABS_HINTS = {
   pump: "Pump: check the ABS pump fuse and relay first, as they're cheap. If they're fine, the pump motor itself is " +
         "sticking. It's part of the modulator, and owners with this code report the ABS, traction control " +
@@ -1415,7 +1462,7 @@ function renderAbs(st) {
     const kinds = new Set([r.current, r.logged].flatMap((b) => (b && b.faults ? b.faults.map((f) => f.kind) : [])));
     const hints = ["pump", "shuttle", "engine", "earth", "supply"].filter((k) => kinds.has(k))
       .map((k) => `<p class="hint">${esc(ABS_HINTS[k])}</p>`).join("");
-    body = `<h3>Current faults</h3>${faultList(r.current)}<h3>Stored faults</h3>${faultList(r.logged)}` + hints +
+    body = changesHtml(st.changes) + `<h3>Current faults</h3>${faultList(r.current)}<h3>Stored faults</h3>${faultList(r.logged)}` + hints +
       '<p class="fine">Codes are in Nanocom\'s format, so you can search forums for them. Names come from the Wabco ' +
       "list for the Discovery 2, which matches the codes Defender owners report." +
       (r.versions ? ` Unit: ${esc(r.versions.join(", "))}.` : "") + " Turn the key off and on again before driving.</p>";
@@ -2110,10 +2157,14 @@ function renderGauges(g) {
   setGaugeValues(v);
   renderCheck(v, g.dropped);
   renderRec(g);
-  if (g.tool === "exited") return gaugeState("openhood stopped. Check the cable, then try again.", "bad");
+  // Why it dropped, if the Pi found something at its own end: its power, or the USB cable.
+  const why = g.drop && /power|cable|both/.test(g.drop.cause) ? g.drop.title : "";
+  if (g.tool === "exited") return gaugeState(why ? `${why}, and openhood stopped. Check it, then try again.`
+    : "openhood stopped. Check the cable, then try again.", "bad");
   if (g.tool !== "ready") return gaugeState(g.note || "Starting openhood…", "");
   if (g.status === "failed" && /last session open/.test(g.error || ""))
     return gaugeState("The engine ECU still has its last session open. Waiting for it to close…", "amber");
+  if (why && g.status !== "connected") return gaugeState(`Lost the engine ECU: ${why[0].toLowerCase()}${why.slice(1)}. Reconnecting…`, "bad");
   if (g.status === "failed") return gaugeState(`No answer from the engine ECU${g.error ? `: ${g.error.replace(/\.$/, "")}` : ""}. Is the ignition on? Still trying.`, "amber");
   if (g.status === "lost") return gaugeState("Lost the engine ECU. Reconnecting…", "amber");
   if (g.status !== "connected") return gaugeState("Connecting to the engine ECU. Ignition on?", "");
@@ -2221,7 +2272,7 @@ function engineBody(st) {
     "before it reached the cable. " : ""}Nothing was changed. Check the ignition is on and the cable is in, then try again.</p>`;
   if (!r) return '<p class="note">Not read yet.</p>';
   if (r.stopped) return '<p class="lead">Stopped before it finished.</p><p class="fine">Press Read to see where it got to.</p>';
-  if (r.mode === "read") return engineCodes(r.faults);
+  if (r.mode === "read") return changesHtml(st.changes) + engineCodes(r.faults);
   const before = r.before || {}, after = r.after;
   if (r.refused) return `<p class="lead">The engine ECU refused the clear. Nothing was changed.</p>` +
     `<p class="fine">${esc(r.refused)}</p>` + engineCodes(before);
@@ -2264,7 +2315,7 @@ function absBody(src, st) {
     if (r.blocked && r.blocked.length) return '<p class="lead">A request that isn\'t a read was blocked before it reached the cable. Nothing was changed.</p>';
     if (!r.answered) return '<p class="lead">The ABS unit didn\'t answer. Nothing was changed.</p><p class="fine">It stops ' +
       "answering once the vehicle has moved: turn the key off, then on, and try again.</p>";
-    return `<h3>Current faults</h3>${faultList(r.current)}<h3>Stored faults</h3>${faultList(r.logged)}` + more;
+    return changesHtml(st.changes) + `<h3>Current faults</h3>${faultList(r.current)}<h3>Stored faults</h3>${faultList(r.logged)}` + more;
   }
   if (st.error || !r) return `<p class="lead">${esc(st.error || "It stopped before it finished.")}</p><p class="fine">Nothing was changed.</p>`;
   const after = blockOf(r, "after", "current"), afterLog = blockOf(r, "after", "logged");
@@ -2406,7 +2457,8 @@ function renderQuick(eng, chk, ecu) {
   if (eng && eng.running) engText = "Reading the engine ECU…";
   else if (eng && eng.error) engText = eng.error;
   else if (block) {
-    engText = faultSummary(counted(block.current).length, counted(block.stored).length);
+    engText = faultSummary(counted(block.current).length, counted(block.stored).length) +
+      (er.mode === "read" ? changesShort(eng.changes) : "");
     engFine = counted([...(block.current || []), ...(block.stored || [])]).map((f) => f.text).slice(0, 4).join("; ");
   }
   const ar = chk && chk.result;
@@ -2416,7 +2468,7 @@ function renderQuick(eng, chk, ecu) {
   else if (chk && chk.error) absText = chk.error;
   else if (ar && !ar.answered) absText = "The ABS unit didn't answer. Turn the key off and on, then run it again.";
   else if (ar) {
-    absText = faultSummary(faultCount(ar.current), faultCount(ar.logged));
+    absText = faultSummary(faultCount(ar.current), faultCount(ar.logged)) + changesShort(chk.changes);
     absFine = [...((ar.current && ar.current.faults) || []), ...((ar.logged && ar.logged.faults) || [])]
       .map((f) => `${f.code} ${f.text}`).filter((x, i, a) => a.indexOf(x) === i).slice(0, 3).join("; ");
   }
@@ -2644,13 +2696,48 @@ $("#veh-reg-btn").addEventListener("click", async () => {
   if (v !== null) saveVehicle({ reg: v });
 });
 
+/* ---- Lost connections: when the link dropped, and what the Pi found at its own end ---- */
+const DROP_LAMP = { power: ["fail", "Power"], cable: ["fail", "USB cable"], both: ["fail", "Power, cable"], openhood: ["check", "openhood"],
+                    restart: ["check", "Pi off"], quiet: ["", "Went quiet"] };
+function howLong(s) {
+  if (s < 90) return `${Math.round(s)}\u00a0s`;
+  return s < 5400 ? `${Math.round(s / 60)}\u00a0min` : `${(s / 3600).toFixed(1)}\u00a0hours`;
+}
+function dropRow(d) {
+  let lamp = DROP_LAMP[d.cause] || ["", "Dropped"];
+  if (d.cause === "openhood" && d.via !== "openhood") lamp = ["check", "Stopped"];
+  const last = [num(d.rpm) && `${Math.round(d.rpm)} rpm`, num(d.speed) && `${Math.round(mph(d))} mph`, num(d.battery) && `${d.battery.toFixed(1)} V`]
+    .filter(Boolean).join(", ");
+  const facts = [`${d.cause === "restart" ? "Connected at " : ""}${fmtWhen(d.at)}${d.clock_ok ? "" : " (time not confirmed)"}`,
+    `on ${d.via === "openhood" ? "the gauges or openhood" : d.via}`,
+    num(d.lasted) && `connected for ${howLong(d.lasted)}`, last && `last reading ${last}`,
+    d.moved && "the wheels had turned", d.drive && `while recording ${d.drive}`,
+    num(d.back) ? `back after ${howLong(d.back)}` : d.waiting ? "not back yet" : d.via === "openhood" && !d.exited && d.cause !== "restart" ? "didn't come back" : ""].filter(Boolean);
+  const said = [...(d.kernel || []).map((k) => k.text), d.said].filter(Boolean);
+  return `<div class="drop"><span class="lamp ${lamp[0]}">${lamp[1]}</span><div><h2>${esc(d.title)}</h2>` +
+    `<p>${esc(d.detail)}</p><p class="fine">${esc(facts.join(", "))}.</p>` +
+    (said.length && d.cause !== "quiet" ? `<pre>${esc(said.join("\n"))}</pre>` : "") + "</div></div>";
+}
+async function openDrops() {
+  stopPolling();
+  show("drops");
+  const box = $("#drop-list");
+  try {
+    const d = await api("/api/dropouts");
+    box.innerHTML = d.drops.length ? d.drops.map(dropRow).join("") +
+        '<p class="note">The last 200 are kept. They\'re cleared with the tool logs, under Storage.</p>'
+      : '<p class="note">None yet.</p>';
+  } catch (e) { box.innerHTML = `<p class="note">${esc(e.message)}</p>`; }
+}
+$("#open-drops").addEventListener("click", openDrops);
+
 /* ---- Storage: what the logs take up, and clearing them ---- */
 const store = { ask: null, busy: false, data: null };
 const STORE_ROWS = [
   ["history", "Fault history", (g) => `${g.count} report${g.count === 1 ? "" : "s"}, with any PDFs made of them.`, "Delete all"],
   ["drives", "Recorded drives", (g) => `${g.count} drive${g.count === 1 ? "" : "s"} recorded from the gauges` +
     (g.diagnostic ? `, ${g.diagnostic} with diagnostic data for testing.` : "."), "Delete all"],
-  ["logs", "Tool logs", () => "What openhood and the Dashboard printed. One over 5 MB starts afresh by itself.", "Clear"],
+  ["logs", "Tool logs", () => "What openhood and the Dashboard printed, and the list of lost connections. One over 5 MB starts afresh by itself.", "Clear"],
   ["d2logs", "Dashboard raw logs", () => "Every message the Dashboard sent and got, kept by discovery2-diag.", "Clear"],
 ];
 function size(n) {

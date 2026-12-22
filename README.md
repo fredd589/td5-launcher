@@ -48,12 +48,17 @@ and **ABS**.
   running) and the coolant, read in one go and shown on one page. Read-only.
 - **Fault codes:** reads the engine ECU's and the ABS unit's faults side by side, current and
   stored, and clears either one after a confirm. A clear reads the codes before and after, so you
-  see what went and what came straight back. **Read both** reads the engine, then the ABS.
+  see what went and what came straight back. **Read both** reads the engine, then the ABS. Every
+  read, here and in Quick check, is compared with the last one on that unit: what's new, what's gone,
+  and what's back since the codes were cleared. The report says so too.
 - **History:** every engine and ABS read and clear is saved by itself, as a report with the date,
   the reg and the ECU's names. Reads within 15 minutes of each other share a report. Add the
   mileage, **Save PDF** (made by the Pi's own Chromium), or **Copy to USB** stick. **Storage**
   shows what the history, recorded drives and tool logs take up, and deletes them after a
   confirm.
+- **Lost connections** (from History): each time a working connection drops, when it was, for how
+  long, and what the Pi found at its own end: its power dipped, the USB cable disappeared, openhood
+  stopped, or none of those, so the ECU itself went quiet. Nothing extra is sent to the vehicle.
 - **Gauges:** rev counter, boost, coolant, battery, road speed and more, live from the engine ECU
   through openhood. An engine check page shows injector balance, the accelerator pedal tracks,
   manifold pressure, air mass, fuel injected and the wastegate control. **Record** saves a drive

@@ -268,6 +268,40 @@ def faults_both(page):
     page.wait_for_timeout(1500)
 
 
+def earlier_checks_differ():
+    """Rewrite the last saved read of each unit, so the next one finds changes of every kind."""
+    folder, done = HOME["dir"] / "td5-logs" / "history", set()
+    jobs = [(j["seq"], path, i) for path in folder.glob("*.json") for i, j in enumerate(json.loads(path.read_text())["jobs"])]
+    for _, path, i in sorted(jobs, key=lambda x: -x[0]):
+        rep = json.loads(path.read_text())
+        kind, r = rep["jobs"][i]["kind"], rep["jobs"][i]["result"]
+        if not kind.endswith("_read") or kind in done:
+            break
+        done.add(kind)
+        if kind == "abs_read":
+            r["current"]["faults"] = []
+            r["logged"]["faults"].append({"code": "04-05", "text": "FL wheel sensor - output low", "kind": ""})
+        else:
+            r["faults"].update(raw="", stored=[{"text": "MAF sensor, signal low", "kind": ""}])
+        path.write_text(json.dumps(rep))
+    assert done == {"abs_read", "engine_read"}
+
+
+def faults_changed(page):
+    earlier_checks_differ()
+    faults_both(page)
+    text = page.inner_text("#fc-abs-body")
+    assert "Now current" in text and "04-05 FL wheel sensor - output low" in text, text
+    assert "Gone\nMAF sensor, signal low" in page.inner_text("#fc-engine-body .diff")
+
+
+def quick_changed(page):
+    earlier_checks_differ()
+    quick_result(page)
+    text = page.inner_text("#qc-list")
+    assert "1 now current, 1 gone since the last check." in text and "1 gone since the last check." in text, text
+
+
 def quick_start(page): go_home(page); page.click("#open-quick")
 
 
@@ -326,6 +360,50 @@ def history_usb(page):
 
 
 def storage(page): history(page); page.click("#open-storage"); page.wait_for_timeout(800)
+
+
+def gauges_dropped(page):
+    """openhood loses the car while the Pi's power dips: the gauges say so, then it comes back."""
+    state = HOME["state"]
+    api(page, "/api/stop", "POST")
+    (state / "gaugemode").write_text("drop")
+    try:
+        gauges_check(page)
+        page.click("[data-gpage='drive']")
+        page.wait_for_function("() => /Live from/.test(document.querySelector('#g-state').textContent)", timeout=30000)
+        page.wait_for_timeout(1500)
+        (state / "throttled").write_text("throttled=0x50005\n")
+        page.wait_for_function("() => /power dipped/.test(document.querySelector('#g-state').textContent)", timeout=30000)
+    finally:
+        (state / "gaugemode").write_text("live")
+        (state / "throttled").unlink(missing_ok=True)
+
+
+def drops_samples():
+    """One lost connection of each kind, as the launcher logs them."""
+    now, fine = time.time(), {"now": False, "earlier": False}
+    base = {"clock_ok": True, "back": None, "exited": False, "said": "", "cable": True, "cable_changed": False,
+            "power": fine, "power_before": fine, "kernel": [], "unit": "engine", "via": "openhood"}
+    lost = "Lost the car (no answer from the car). Trying again in 5 s."
+    return [{**base, "id": str(n), "at": now - ago, **e} for n, (ago, e) in enumerate([
+        (9 * 86400, {"unit": "abs", "via": "the ABS live view", "lasted": 48, "moved": True, "said": "The ABS unit stopped answering."}),
+        (8 * 86400, {"lasted": 400, "exited": True, "said": "TypeError: Cannot read properties of undefined"}),
+        (3 * 86400, {"restart": True}),
+        (2 * 86400, {"lasted": 1310, "rpm": 0, "speed": 0, "battery": 12.3, "said": lost}),
+        (90000, {"lasted": 760, "rpm": 2150, "speed": 77, "battery": 13.9, "cable_changed": True, "back": 21.4, "said": lost,
+                 "kernel": [{"t": 1, "text": "usb 1-1.2: USB disconnect, device number 4"},
+                            {"t": 2, "text": "ftdi_sio ttyUSB0: FTDI USB Serial Device converter now disconnected from ttyUSB0"}]}),
+        (3600, {"lasted": 95, "rpm": 780, "speed": 0, "battery": 13.8, "power": {"now": False, "earlier": True}, "back": 8.2,
+                "said": lost, "kernel": [{"t": 1, "text": "hwmon hwmon1: Undervoltage detected!"}]})])]
+
+
+def drops(page):
+    (HOME["dir"] / "td5-logs" / "dropouts.log").write_text("".join(json.dumps(e) + "\n" for e in drops_samples()))
+    history(page)
+    page.click("#open-drops")
+    page.wait_for_timeout(800)
+    assert page.eval_on_selector_all("#drop-list .lamp", "els => els.map((e) => e.textContent)") == \
+        ["Power", "USB cable", "Went quiet", "Pi off", "openhood", "Went quiet"]
 
 
 def storage_confirm(page): storage(page); page.click("[data-st='logs-ask']")
@@ -405,7 +483,8 @@ SCREENS = [("home", home, True), ("vehicle", vehicle_unset, True), ("vehicle-set
            ("faults-engine-read", faults_engine_read, False),
            ("faults-engine-clear-confirm", faults_engine_confirm, False),
            ("faults-engine-cleared", faults_engine_cleared, False), ("faults-abs-cleared", faults_abs_cleared, False),
-           ("faults-both", faults_both, False),
+           ("faults-both", faults_both, False), ("faults-changed", faults_changed, False),
+           ("quick-changed", quick_changed, False),
            ("outputs", outputs_start, False), ("outputs-ran", outputs_ran, False),
            ("bleed", bleed_start, False), ("bleed-running", bleed_running, False), ("bleed-done", bleed_done, False),
            ("updates-not-set-up", updates_not_set_up, False), ("updates", updates, False),
@@ -414,6 +493,7 @@ SCREENS = [("home", home, True), ("vehicle", vehicle_unset, True), ("vehicle-set
            ("history-reg-saved", history_reg_saved, True), ("history-mileage", history_mileage, True),
            ("history-pdf", history_pdf, True), ("history-usb", history_usb, True),
            ("storage", storage, True), ("storage-confirm", storage_confirm, True),
+           ("gauges-dropped", gauges_dropped, True), ("drops", drops, False),
            ("home-after-faults", home, True)]
 
 
@@ -454,6 +534,7 @@ BACK_TRIPS = [
     (["#open-quick", "[data-qc='faults']"], "faults", "quick"), (["#open-quick", "[data-qc='abs']"], "abs", "quick"),
     (["#open-quick", "[data-qc='ecu']"], "ecu", "quick"), (["#open-faults", "#gauges-nav"], "gauges", "faults"),
     (["#open-history"], "history", "chooser"), (["#open-history", "#open-storage"], "storage", "history"),
+    (["#open-history", "#open-drops"], "drops", "history"),
     (["#open-quick", "#qc-report"], "history", "quick"), (["#open-faults", "#fc-report"], "history", "faults"),
     (["#open-vehicle"], "vehicle", "chooser"),
 ]

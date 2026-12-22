@@ -65,6 +65,25 @@ and protocol specifics, not shell basics. It was built on, and tested against, t
   numbered note to both files. It sends nothing to the ECU. Send these files to work out new
   values: the raw answers can be decoded again later.
 
+- **What's changed:** `History.add` compares each saved job with the last complete one on the same
+  unit (`fault_changes`) and keeps the result as the job's `changes`: `new`, `back` (seen in some
+  earlier report, but not the last), `current`, `stored` and `gone`, or `{"first": true}`. ABS
+  faults go by code, engine ones by name, unless the raw bytes are the same (a renamed fault isn't a
+  change). A clear is compared as it found the unit. Nothing is claimed when a list didn't come
+  back. Jobs are numbered (`seq`), so the order doesn't hang on the Pi's clock, and reports with
+  another reg are left out.
+- **Lost connections:** `Dropouts` (`DROPOUTS`) follows the one connection that's up and logs each time
+  it's lost to `dropouts.log`. The callers only say `connected`, `lost` or `ended` (the launcher
+  closing it itself, which isn't a drop); a thread then compares the Pi with how it was at the
+  connect: `power_state()`, `cable_state()` (the USB device number changes when a cable comes back)
+  and `kernel_lines()`. `dropout_cause` picks the cause and `dropout_words` the text, when it's
+  shown, so better wording applies to old entries too. Don't let the words claim more than the
+  evidence. A drop is openhood's stream going from `connected` to anything else (it goes to `idle`,
+  waits 5 s and connects again), or openhood exiting; for the ABS live view and the benches, "stopped
+  answering" or the helper dying. `connected.json` is there while connected: if it's still there with
+  another boot id when the launcher starts, the Pi lost power. For this, `GaugeFeed` listens for as
+  long as openhood runs, not only with the gauges open. Nothing here is ever sent to the cable.
+
 ## Safety rules
 
 The maintainer's rule: nothing may brick or change the engine ECU. **Ask the maintainer before adding
@@ -126,7 +145,8 @@ any new write to either ECU,** and only with exact bytes captured from a real to
 6. **Quiet line before connecting:**
    - The Td5 keeps a session open until the line has been quiet for a few seconds, and every refused
      connect starts the wait again. So the launcher waits 8 s before openhood connects, and restarts
-     openhood after 15 s of quiet if it's refused twice ("last session open").
+     openhood after 15 s of quiet if it's refused twice ("last session open"), whichever screen is
+     open: openhood's own page picks its stream up again by itself.
    - The Wabco unit needs about 25 to 28 s of quiet before it answers a wake-up.
 7. **Web:** bound to 127.0.0.1, with a Host header check, and POSTs need `X-Launcher: 1`.
 
@@ -212,7 +232,9 @@ Leijoma/discovery2-diag#6. Read with their own read-only script and a scope, not
   pyserial there.
 - **Control files** in `test/state`:
   - `pedal`: the `21 1E` answer for the brake test.
-  - `gaugemode`: `live`, `failed` or `refused`, for the fake openhood.
+  - `gaugemode`: `live`, `failed`, `refused`, `drop` (loses the car after 4 s, once, and finds it
+    again) or `die` (loses it, then exits), for the fake openhood. Read when it starts.
+  - `throttled`: the fake `vcgencmd get_throttled` answer, `throttled=0x50005` for a power dip.
   - `ecumode`: `nnn`, `msb` or `dead`.
   - `ecunames`: the tune names to return.
   - `serial.log`: every frame written to the "cable".
@@ -255,10 +277,15 @@ Leijoma/discovery2-diag#6. Read with their own read-only script and a scope, not
     15-minute gap, reg and mileage checks, report ids that can't leave the folder, the report page
     (escaped), its PDF through Playwright's Chromium, the USB copy through the fake `lsblk` and
     `udisksctl` (and never the boot disk), and clearing each kind of log.
+    And what's changed since the last check: each kind of change, clears, lists that didn't come
+    back, a wrong clock, reports from before jobs were numbered, and another vehicle's.
+  - `test_dropouts.py`: each cause of a lost connection staged at the Pi's end, what isn't a drop
+    (Stop, never connected, the launcher restarting), the Pi losing power, and the fake openhood
+    dropping, exiting, being stopped and being killed. Needs port 4848 free.
   - `test_recording.py`: the drive log and diagnostic data files, the lines from before Record,
     reconnects and openhood restarts, the 200 MB limit and Mark.
   - `test_screens.py`: Playwright at 1000x600 over every screen, Fault codes, Update, History (with
-    the keypad, a PDF and a USB copy), Storage, and Record with diagnostic data and Mark included, with screenshots in `test/screens/`.
+    the keypad, a PDF and a USB copy), Storage, Lost connections, and Record with diagnostic data and Mark included, with screenshots in `test/screens/`.
     Also that Back goes to the screen you came from (Pump run from Home goes back Home, from ABS
     check back to ABS check), and Back, Back walks back out. Needs ports 8000 and 4848 free.
     Skipped without Playwright. The launcher's PDFs use Playwright's Chromium (`TD5_CHROMIUM_BIN`).
@@ -294,6 +321,7 @@ Logs on the Pi:
 - `~/td5-logs`: tool logs (a big one rolls over to `.log.old` when the tool next starts) and recorded drives.
 - `~/td5-logs/history`: the fault history, one JSON a report, plus PDFs. Saved by `History.add` at
   the end of the engine read and clear, the ABS check and the ABS clear (not the pump run or live view).
+- `~/td5-logs/dropouts.log`: the lost connections, one JSON line each. Cleared with the tool logs.
 - `~/td5-launcher/vehicle.json`: Your vehicle (model, air con, reg).
 - `~/discovery2-diag/logs`: raw K-line traffic.
 - `~/td5-launcher/ecu-info.json`: the ECU info read.

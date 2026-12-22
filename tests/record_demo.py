@@ -187,6 +187,7 @@ def history_tour(page):
     ts.history_mileage(page)
     ts.history_pdf(page)
     ts.history_usb(page)
+    ts.drops(page)
     ts.storage(page)
     page.wait_for_timeout(1000)
 

@@ -335,12 +335,30 @@ http://127.0.0.1:8000/ there. Keep it on port 8000: the launcher refuses any oth
 ssh -L 8000:127.0.0.1:8000 td5@10.42.0.1
 ```
 
+**The gauges keep dropping out.** Open History, then **Lost connections**. Each drop says what the Pi
+found: its power dipped (change the power supply or its lead), the USB cable disappeared (the plug at
+the Pi, or the cable), openhood stopped, or the ECU went quiet with the Pi's end fine (the ignition
+went off, or the OBD plug and its wiring). It looks at the Pi's own power flags and at the kernel's
+messages. To check that your user can read those, this should print some lines:
+
+```bash
+journalctl -k -n 5
+```
+
+If it says you aren't allowed, add yourself to the `adm` group and restart. Without them it still
+works from the power flags and the cable, but a short dip after an earlier one can be missed.
+
+```bash
+sudo usermod -aG adm "$USER"
+```
+
 ## Logs on the Pi
 
 | Path | What's in it |
 |---|---|
 | `~/td5-logs` | Each tool's output, and recorded drives (`drive-*.csv`, with `drive-*-diagnostic.txt` when Record was set to diagnostic data). A tool log over 5 MB is moved to `<tool>.log.old` the next time the tool starts. |
 | `~/td5-logs/history` | The fault history: a JSON file a report, and its PDF once made. |
+| `~/td5-logs/dropouts.log` | The lost connections, one JSON line each, the last 200. History, then **Lost connections**, shows them. |
 | `~/td5-launcher/vehicle.json` | Your vehicle: the model, air con fitted or not, and the reg. |
 | `~/discovery2-diag/logs` | Raw K-line traffic from the Dashboard (`--raw-log`). |
 | `~/td5-launcher/ecu-info.json` | The last ECU info read. |

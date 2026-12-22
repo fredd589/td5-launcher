@@ -29,6 +29,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "request":
     sys.exit(0)
 print("fake openhood", sys.argv[1:], flush=True)
 MODE = open(TEST_DIR + "/gaugemode").read().strip() if os.path.exists(TEST_DIR + "/gaugemode") else "live"
+DROPPED = []   # the drop and die modes lose the car once
 def vals(t):
     rpm = 780 + 1700 * (1 + math.sin(t / 2.3)) + (900 if math.sin(t / 5) > 0.7 else 0)
     return {"rpm": round(rpm), "boost": round(max(0, (rpm - 1200) / 2300) * 1.35, 2), "speed": round(30 + 20 * math.sin(t / 7)),
@@ -81,6 +82,19 @@ class H(http.server.BaseHTTPRequestHandler):
             n = 0
             while True:
                 t = time.time() - t0; n += 1
+                if MODE in ("drop", "die") and t > 4 and not DROPPED:
+                    # like openhood when the car stops answering: it lets go, waits and tries again.
+                    # die: it can't open the port again, so it gives up
+                    DROPPED.append(1)
+                    print("Lost the car (no answer from the car). Trying again in 5 s.", flush=True)
+                    send({"type": "state", "state": {"status": "idle", "error": None, "values": {}, "unavailable": [], "faults": None}, "traffic": []})
+                    time.sleep(5)
+                    if MODE == "die":
+                        print("Error: Couldn't open the cable: No such file or directory", flush=True)
+                        os._exit(1)
+                    for st in ("connecting", "connected"):
+                        send({"type": "state", "state": {"status": st, "error": None, "values": {}, "unavailable": [], "faults": None}, "traffic": []})
+                        time.sleep(2 if st == "connecting" else 0)
                 v = vals(t)
                 if n % 25 == 0: v["coolant"] = 429.0   # the kind of glitch a KKL cable passes on
                 send({"type": "values", "values": v})

@@ -163,6 +163,18 @@ def test_demo_history_shows_its_reports(demo):
     assert not page.errors and not page.leaked, (page.errors, page.leaked)
 
 
+def test_demo_shows_the_lost_connections_and_what_changed(demo):
+    page = demo
+    page.click("#home")
+    page.click("#open-history")
+    page.click("#open-drops")
+    wait_text(page, "#drop-list", "The Pi's power dipped")
+    page.click("#home")
+    changes = [f[2].get("changes") for a in recording()["actions"] for f in a["frames"].get("/api/abscheck", [])
+               if isinstance(f[2], dict)]
+    assert any(c and c.get("since") for c in changes)
+
+
 def test_demo_says_what_only_the_pi_can_do(demo):
     page = demo
     page.click("#power")
