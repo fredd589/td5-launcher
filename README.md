@@ -21,9 +21,9 @@ sent anywhere.
 ## Supported vehicles
 
 - **Defender Td5:** tested on a 1999 Defender with an early engine ECU. All the reads, the
-  engine fault clear, the injector clicks, the warning lamp test, the ABS clear codes and the ABS
-  pump run work. Not tried on a Defender yet: the other output tests (fuel pump, glow plugs, rev
-  counter and temp gauge) and the ABS bleeds.
+  engine fault clear, the injector clicks, the warning lamp, glow plug and temp gauge tests, the ABS
+  clear codes and the ABS pump run work. Not tried on a Defender yet: the fuel pump and rev counter
+  tests and the ABS bleeds.
 - **Discovery 2 Td5:** not tried with this launcher yet. It has the same engine ECU family and a
   Wabco ABS unit too. The bytes for the output tests, injector click, ABS clear codes, pump run
   and bleeds are discovery2-diag's captures from the factory tool on a Discovery 2 Td5.
@@ -43,8 +43,7 @@ and **ABS**.
 
 - **Your vehicle:** the model (Defender Td5 or Discovery 2 Td5), whether air con and a rev counter
   are fitted, and the reg for the reports. Without air con, the engine ECU always reports the air
-  con fan and clutch drives as faults; choose **Not fitted** and those show in grey and don't
-  count. With no rev counter, Output tests leaves out the rev counter sweep.
+  con fan and clutch drives as faults; choose **Not fitted** and those don't count. With no rev counter, Output tests leaves out the rev counter sweep.
 - **Quick check:** both units' fault codes, the battery (charged, or charging with the engine
   running) and the coolant, read in one go and shown on one page. Read-only.
 - **Fault codes:** reads the engine ECU's and the ABS unit's faults side by side, current and
@@ -52,7 +51,12 @@ and **ABS**.
   see what went and what came straight back. **Read both** reads the engine, then the ABS. Every
   read, here and in Quick check, is compared with the last one on that unit: what's new, what's gone,
   and what's back since the codes were cleared. The report says so too. Engine faults have their
-  numbers too, in the format a Nanocom shows them (10-02), to search forums for.
+  numbers too, in the format a Nanocom shows them (10-02), to search forums for. **Tap a fault** for
+  what it means, what to check in order, and every date it's been seen.
+- **Home remembers:** each result stays on Home and on its screen after a restart, outlined and with
+  its date, until you run it again.
+- **Night mode:** the moon in the top bar turns every launcher screen dark. It stays on after a
+  restart. PDFs are always black on white.
 - **History:** every engine and ABS read and clear is saved by itself, as a report with the date,
   the reg and the ECU's names, and so are the output tests, injector clicks and the ABS pump run.
   Jobs within 15 minutes of each other share a report. Add the
@@ -80,7 +84,7 @@ and **ABS**.
 - **Other tools:** starts discovery2-diag's Dashboard or openhood on the cable, one at a time. The
   Dashboard can only read: its clear, test and bleed buttons are blocked at the port.
 - **ECU info:** the map and tune names and part number, read once and kept.
-- **Top bar:** cable, power and network status, the clock, screen brightness and power off.
+- **Top bar:** cable, power and network status, the clock, night mode, screen brightness and power off.
 - **Network and SSH:** the Pi's address, the SSH command and the fallback hotspot's details.
 - **Update:** installs the latest launcher from GitHub, with a trial run first, a backup and Roll
   back. **Update tools** pulls the latest discovery2-diag and openhood.
@@ -88,6 +92,8 @@ and **ABS**.
 | Quick check | Fault codes |
 |---|---|
 | ![Quick check](docs/screens/quick-result.png) | ![Fault codes](docs/screens/faults-engine-read.png) |
+| **A fault, tapped** | **Night mode** |
+| ![What a fault means](docs/screens/fault-details.png) | ![Home at night](docs/screens/home-night.png) |
 | **Output tests** | **ABS bleed** |
 | ![Output tests](docs/screens/outputs-ran.png) | ![ABS bleed](docs/screens/bleed-done.png) |
 | **History** | **Your vehicle** |

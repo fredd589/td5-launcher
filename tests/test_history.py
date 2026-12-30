@@ -817,6 +817,96 @@ def test_a_broken_report_doesnt_stop_the_next_one_saving(launcher, hist, capsys)
     assert new and changed(last(hist, new)) == {"new": ["01-02"], "gone": ["01-01"]}
 
 
+# --- what Home shows after a restart, and when each fault's been seen ------------------------------
+
+def test_nothing_saved_yet(hist):
+    listing = hist.listing()
+    assert listing["last"] == dict.fromkeys(("engine", "abs", "pump", "outputs", "brake", "bleed"))
+    assert listing["seen"] == {"engine": {"checks": 0, "faults": {}}, "abs": {"checks": 0, "faults": {}}}
+
+
+def test_the_last_of_each_kind_is_kept(launcher, hist, monkeypatch):
+    first = hist.add("engine_read", ENGINE_READ)
+    age(launcher, first, launcher.REPORT_GAP + 1)
+    hist.add("abs_read", abs_read(["01-05"]))
+    rid = hist.add("abs_clear", abs_clear((["01-05"], []), ([], [])))
+    run_abs_tool(launcher, monkeypatch, "pump", {"done": True, "before": FAULTS_01_05, "after": FAULTS_01_05})
+    r = bench_result(launcher, monkeypatch, output("mil_lamp"), output("glow_plugs"), output("glow_plugs"), output("injector_1"))
+    for x, ok in zip(r, (True, False, True)):
+        launcher.note_test(x["saved"]["id"], x["saved"]["seq"], ok)
+    got = launcher.History().listing()["last"]                          # a new one, as after a restart
+    assert (got["engine"]["id"], got["engine"]["mode"], got["engine"]["clock_ok"]) == (first, "read", True)
+    assert got["engine"]["result"]["vitals"]["volts"] == 12.61
+    assert (got["abs"]["id"], got["abs"]["mode"]) == (rid, "clear") and got["abs"]["result"]["done"]
+    assert got["pump"]["result"]["done"] and got["pump"]["result"]["worked"] is None
+    assert {k: got["outputs"][k] for k in ("worked", "failed", "unknown")} == {"worked": 2, "failed": 0, "unknown": 1}
+
+
+def test_the_brake_test_and_a_finished_bleed_are_remembered(launcher, hist, monkeypatch):
+    bench_result(launcher, monkeypatch, {"cmd": "power_bleed", "refused": "standstill"}, bench="abs")
+    assert hist.listing()["last"]["bleed"] is None
+    bench_result(launcher, monkeypatch, {"cmd": "power_bleed", "done": True, "ran": 10.0}, bench="abs")
+    hist.remember("brake", "pass")
+    listing = launcher.History().listing()
+    assert listing["last"]["bleed"]["status"] == "done" and listing["last"]["brake"]["status"] == "pass"
+    assert listing["last"]["brake"]["clock_ok"] is True and listing["reports"] == []    # not a report
+    hist.clear("history")
+    assert hist.listing()["last"]["brake"] is None
+
+
+@pytest.mark.parametrize("text", ["", "[]", '{"brake": 1}', "{"])
+def test_a_broken_note_of_the_brake_test_is_ignored(launcher, hist, text):
+    launcher.HISTORY_DIR.mkdir(parents=True)
+    (launcher.HISTORY_DIR / launcher.REMEMBER_FILE).write_text(text)
+    assert hist.listing()["last"]["brake"] is None
+    hist.remember("brake", "fail")
+    assert hist.listing()["last"]["brake"]["status"] == "fail"
+
+
+def test_not_being_able_to_note_it_doesnt_matter(launcher, hist, monkeypatch, capsys):
+    monkeypatch.setattr(launcher, "write_json", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+    hist.remember("brake", "pass")
+    assert "couldn't note the last brake" in capsys.readouterr().err
+
+
+def test_when_a_fault_has_been_seen(launcher, hist):
+    ids = []
+    for read in (abs_read([], ["01-07"]), abs_read(["01-07"], ["01-07"]), abs_read()):
+        ids.append(hist.add("abs_read", read))
+        age(launcher, ids[-1], launcher.REPORT_GAP + 1)
+    ids.append(hist.add("abs_clear", abs_clear(([], ["01-07"]))))
+    hist.add("abs_read", abs_read())                                    # in the same report as the clear
+    seen = hist.listing()["seen"]
+    assert seen["abs"]["checks"] == 4 and list(seen["abs"]["faults"]) == ["01-07"]
+    f = seen["abs"]["faults"]["01-07"]
+    assert f["count"] == 3
+    assert [(s["id"], s["where"]) for s in f["seen"]] == [(ids[3], "stored"), (ids[1], "current"), (ids[0], "stored")]
+    assert seen["engine"] == {"checks": 0, "faults": {}}
+
+
+def test_only_so_many_dates_are_listed(launcher, hist):
+    for _ in range(launcher.SIGHTINGS + 2):
+        age(launcher, hist.add("engine_read", engine_read(["MAF sensor"])), launcher.REPORT_GAP + 1)
+    f = hist.listing()["seen"]["engine"]["faults"]["MAF sensor"]
+    assert f["count"] == launcher.SIGHTINGS + 2 and len(f["seen"]) == launcher.SIGHTINGS
+
+
+def test_another_vehicles_results_arent_shown(launcher, hist):
+    hist.set_vehicle({"reg": "AB12 CDE"})
+    hist.add("abs_read", abs_read(["01-05"]))
+    hist.set_vehicle({"reg": "XY99 ZZZ"})
+    listing = hist.listing()
+    assert listing["last"]["abs"] is None and listing["seen"]["abs"]["faults"] == {}
+
+
+def test_a_dark_report_on_screen_and_a_white_pdf(launcher, hist, server):
+    rid = hist.add("engine_read", ENGINE_READ)
+    dark, light = (get(server, f"/api/history/{rid}/report?v=1{q}")[1].decode() for q in ("&night=1", ""))
+    assert '<html lang="en" data-theme="night">' in dark and '<html lang="en">' in light
+    assert dark.replace(' data-theme="night"', "", 1) == light
+    assert 'data-theme="night"' not in launcher.report_html(hist.get(rid)).split("<body")[0].split("<style")[0]
+
+
 def test_the_report_says_whats_changed(launcher, hist):
     rid = hist.add("abs_read", abs_read([], ["01-07"]))
     age(launcher, rid, launcher.REPORT_GAP + 1)

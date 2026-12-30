@@ -78,20 +78,30 @@ def dev_launcher(tmp_path_factory, d2_copy):
            "TD5_CHROMIUM_BIN": os.environ.get("TD5_CHROMIUM_BIN") or chromium_for_pdfs()}
     for k in ("TD5_ATTACK_PLAN", "TD5_ATTACK_LOG"):
         env.pop(k, None)
-    proc = subprocess.Popen([sys.executable, str(ROOT / "launcher.py")], cwd=ROOT, env=env,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
-    end = time.monotonic() + 15
-    while not port_busy(8000):
-        if time.monotonic() > end or proc.poll() is not None:
+    running = []
+
+    def stop():
+        proc = running.pop()
+        proc.terminate()
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
             proc.kill()
-            pytest.fail("launcher.py didn't start")
-        time.sleep(0.2)
+
+    def start():
+        proc = subprocess.Popen([sys.executable, str(ROOT / "launcher.py")], cwd=ROOT, env=env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        running.append(proc)
+        end = time.monotonic() + 15
+        while not port_busy(8000):
+            if time.monotonic() > end or proc.poll() is not None:
+                proc.kill()
+                pytest.fail("launcher.py didn't start")
+            time.sleep(0.2)
+    HOME["restart"] = lambda: (stop(), start())
+    start()
     yield state
-    proc.terminate()
-    try:
-        proc.wait(10)
-    except subprocess.TimeoutExpired:
-        proc.kill()
+    stop()
 
 
 @pytest.fixture(scope="module")
@@ -111,17 +121,57 @@ def page(dev_launcher):
         browser.close()
 
 
+# Every bit of text you can see: its size, its colour against what's behind it, and whether it's cut off.
+TEXT = """() => {
+    const rgb = (c) => { const m = c.match(/[\\d.]+/g).map(Number); return m.length < 4 ? [...m, 1] : m; };
+    const lum = (c) => { const [r, g, b] = c.slice(0, 3).map((v) => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+                         return .2126 * r + .7152 * g + .0722 * b; };
+    const over = (a, b) => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3])).concat(1);
+    const behind = (el) => { const stack = []; for (let e = el; e; e = e.parentElement) stack.push(rgb(getComputedStyle(e).backgroundColor));
+                             return stack.reverse().reduce((under, c) => over(c, under), [255, 255, 255, 1]); };
+    const small = [], faint = [], cut = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+        const t = walk.currentNode.textContent.trim(), el = walk.currentNode.parentElement;
+        if (!t || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || el.closest('script, style, iframe')) continue;
+        const cs = getComputedStyle(el), svg = el.closest('svg'), px = parseFloat(cs.fontSize);
+        const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        if (!r.width) continue;
+        const box = svg && svg.getBoundingClientRect(), vb = svg && svg.viewBox.baseVal;
+        const scale = svg && vb.width ? Math.min(box.width / vb.width, box.height / vb.height) : 1;
+        if (px * scale < 14.9) small.push(`${(px * scale).toFixed(1)}px ${t.slice(0, 50)}`);
+        if (!svg && el.scrollWidth > el.clientWidth + 1 && cs.overflowX !== 'visible' && cs.display !== 'inline') cut.push(t.slice(0, 60));
+        if (svg || el.closest('[disabled]') || !hit || !(el.contains(hit) || hit.contains(el))) continue;     // drawings, or under a sheet
+        const back = behind(el), a = lum(over(rgb(cs.color), back)), b = lum(back);
+        const ratio = (Math.max(a, b) + .05) / (Math.min(a, b) + .05), big = px >= 24 || (px >= 18.6 && cs.fontWeight >= 700);
+        if (ratio < (big ? 3 : 4.5)) faint.push(`${ratio.toFixed(1)}:1 ${t.slice(0, 50)}`);
+    }
+    return { small, faint, cut };
+}"""
+
+
+def night(page, on):
+    page.evaluate("(on) => { if (on) document.documentElement.dataset.theme = 'night'; else delete document.documentElement.dataset.theme; }", on)
+
+
 def look(page, name):
     page.wait_for_timeout(600)
     page.screenshot(path=str(SHOTS / f"{name}.png"))
+    day = page.evaluate(TEXT)
+    night(page, True)
+    dark = page.evaluate(TEXT)
+    page.screenshot(path=str(SHOTS / f"night-{name}.png"))
+    night(page, False)
     info = page.evaluate("""() => {
         const panel = [...document.querySelectorAll('main > section.panel')].find((s) => !s.hidden);
         const doc = document.scrollingElement;
         return {panel: panel && panel.id, docScrolls: doc.scrollHeight > innerHeight || doc.scrollWidth > innerWidth,
-                overY: panel ? panel.scrollHeight - panel.clientHeight : 0,
+                overY: Math.max(0, ...[panel, ...document.querySelectorAll('#g-drive, #g-check')]
+                    .map((e) => e && !e.hidden && e.checkVisibility() ? e.scrollHeight - e.clientHeight : 0)),
                 overX: panel ? panel.scrollWidth - panel.clientWidth : 0,
                 emDash: document.body.innerText.includes('\\u2014')};
     }""")
+    info["small"], info["cut"] = day["small"], day["cut"]
+    info["faint"] = day["faint"] + [f"at night: {f}" for f in dark["faint"]]
     errors, page.errors[:] = list(page.errors), []
     return info, errors
 
@@ -196,10 +246,10 @@ def vehicle_set(page):
     page.click("[data-aircon='false']")
     page.wait_for_timeout(800)
     assert page.text_content("#veh-msg") == "Saved."
-    assert page.evaluate("getComputedStyle(document.querySelector('#veh-msg')).color") == "rgb(30, 132, 73)"   # --go
+    assert page.evaluate("getComputedStyle(document.querySelector('#veh-msg')).color") == "rgb(24, 111, 60)"   # --go-ink
     assert page.get_attribute("[data-model='defender']", "aria-pressed") == "true"
     assert page.get_attribute("[data-aircon='false']", "aria-pressed") == "true"
-    assert page.text_content("#veh-name") == "Defender Td5, no air con"
+    assert page.text_content("#veh-name") == "Defender Td5"
     assert api(page, "/api/health")["vehicle"] == {"reg": "", "model": "defender", "aircon": False, "revcounter": None}
 
 
@@ -291,7 +341,7 @@ def faults_changed(page):
     earlier_checks_differ()
     faults_both(page)
     text = page.inner_text("#fc-abs-body")
-    assert "Now current" in text and "04-05 FL wheel sensor - output low" in text, text
+    assert "Now current" in text and "04-05 FL wheel sensor, output low" in text, text
     assert "Gone\nMAF sensor, signal low" in page.inner_text("#fc-engine-body .diff")
 
 
@@ -539,6 +589,8 @@ def test_screen(page, name, goto, main):
     assert not info["emDash"]
     assert not info["docScrolls"], "the page itself scrolls"
     assert info["overX"] <= 0, f"{info['overX']} px wider than the screen"
+    assert not info["small"], "text under 15 px, about 2 mm on the Pi's screen"
+    assert not info["faint"], "text too close to its background's colour"
     if main:
         assert info["overY"] <= 0, f"a main screen scrolls by {info['overY']} px"
 
@@ -665,7 +717,7 @@ def test_report_button_opens_the_saved_report(page):
 
 
 def test_rev_counter_sweep_follows_your_vehicle(page):
-    """Not fitted: Home says so and Output tests leaves the sweep out. Fitted: it's back."""
+    """Not fitted: Output tests leaves the sweep out. Fitted: it's back."""
     vfile = HOME["dir"] / "td5-launcher" / "vehicle.json"
     saved = json.loads(vfile.read_text()) if vfile.exists() else {}
     try:
@@ -679,7 +731,6 @@ def test_rev_counter_sweep_follows_your_vehicle(page):
             assert page.get_attribute(f"[data-revcounter='{str(fitted).lower()}']", "aria-pressed") == "true"
             assert page.get_attribute(f"[data-revcounter='{str(not fitted).lower()}']", "aria-pressed") == "false"
             assert api(page, "/api/health")["vehicle"]["revcounter"] is fitted
-            assert ("no rev counter" in page.text_content("#veh-name")) is not fitted
         page.click("[data-revcounter='false']")
         page.wait_for_timeout(800)
         outputs_start(page)
@@ -714,13 +765,132 @@ def test_air_con_faults_follow_your_vehicle(page):
             page.wait_for_timeout(1500)
             faults_start(page)
             page.wait_for_timeout(1500)
-            if "air conditioning" not in page.inner_text("#faults"):
+            if "Current faults" not in page.inner_text("#fc-engine-body"):
                 faults_engine_read(page)
             text = page.inner_text("#faults")
-            lists = text.split("Also set")[0].split("No air con fitted?")[0]
-            assert ("Normal with no air con fitted" in text) is grey, text
+            lists = page.inner_text("#fc-engine-body").split("Tap a fault")[0]
+            assert ("normal with none fitted" in text) is grey, text
             assert ("No air con fitted?" in text) is hint, text
-            assert ("air conditioning" in lists) is not grey, text
+            assert ("ir conditioning" in lists) is not grey, text
     finally:
         vfile.write_text(json.dumps(saved))
         page.reload()
+
+
+# --- night mode, the fault sheets, More, and what's kept over a restart ----------------------------
+
+def sheet(page):
+    return page.inner_text("#sheet-title"), page.inner_text("#sheet-body")
+
+
+def looks_right(page, name):
+    info, errors = look(page, name)
+    assert not errors and not info["emDash"] and not info["docScrolls"]
+    assert not info["small"] and not info["faint"] and info["overX"] <= 0, info
+
+
+def test_night_mode_is_kept(page):
+    def is_night():
+        return page.evaluate("document.documentElement.dataset.theme === 'night'")
+    go_home(page)
+    assert not is_night() and page.get_attribute("#night", "aria-pressed") == "false"
+    page.click("#night")
+    page.wait_for_timeout(3500)             # past a health poll, which mustn't turn it off again
+    assert is_night() and page.get_attribute("#night", "aria-pressed") == "true"
+    page.reload(wait_until="commit")
+    page.wait_for_selector("#night", state="attached")
+    assert is_night()                       # from the first paint, not once the script has run
+    page.wait_for_timeout(1500)
+    history(page)
+    body = page.frame_locator("#hist-frame").locator("body")
+    assert body.evaluate("(b) => getComputedStyle(b).backgroundColor") == "rgb(18, 24, 21)"
+    page.screenshot(path=str(SHOTS / "night-report.png"))
+    page.click("#night")
+    page.wait_for_timeout(1500)
+    assert not is_night() and body.evaluate("(b) => getComputedStyle(b).backgroundColor") != "rgb(18, 24, 21)"
+    assert api(page, "/api/health")["night"] is False and not page.errors
+
+
+def test_tapping_a_fault_says_what_to_check(page):
+    faults_both(page)
+    page.click("#fc-abs-body [data-key='01-05']")
+    page.wait_for_selector("#sheet-body [data-report]")
+    title, body = sheet(page)
+    assert "01-05" in title and "ump" in title, title
+    for part in ("What it means", "What to check, in order", "When it's been seen", "saved ABS report"):
+        assert part in body, body
+    looks_right(page, "sheet-abs-fault")
+    page.click("#sheet-body [data-report]")                 # a date opens that check's report
+    page.wait_for_timeout(1200)
+    assert visible_panel(page) == "history" and not page.is_visible("#sheet")
+    assert press_back(page) == "faults"
+    page.click("#fc-abs-body [data-key='01-05']")
+    page.keyboard.press("Escape")
+    assert not page.is_visible("#sheet") and visible_panel(page) == "faults" and not page.errors
+
+
+def test_every_fault_name_has_checks(page, launcher, d2_copy):
+    """Every name the two decoders can give says what it means and has something to check."""
+    bits = json.loads((d2_copy("serial-wabco") / "src/d2diag/td5/faultmap.json").read_text())["bits"]
+    names = {"abs": sorted(set(launcher.WABCO_FAULTS.values())),
+             "engine": sorted({launcher._FAULT_STATUS.sub("", n) for n in bits.values()})}
+    assert len(names["abs"]) > 40 and len(names["engine"]) > 60, {k: len(v) for k, v in names.items()}
+    bad = page.evaluate("""(names) => Object.entries(names).flatMap(([unit, list]) => list.filter((name) => {
+        const h = faultHelp(unit, name);
+        return !h || !(h.means || "").length || !(h.checks || []).length;
+    }).map((name) => `${unit}: ${name}`))""", names)
+    assert not bad, bad
+
+
+MORE = [("#open-quick", "quick"), ("#open-outputs", "outputs"), ("#open-bleed", "bleed"), ("#open-brake", "brake"),
+        ("#open-abs", "abs"), ("#open-ecu", "ecu"), ("#open-faults", "faults"), ("#update", "updates")]
+
+
+@pytest.mark.parametrize("tap,name", MORE, ids=[m[1] for m in MORE])
+def test_more_explains_the_screen(page, tap, name):
+    go_home(page)
+    page.click(tap)
+    page.wait_for_timeout(600)
+    page.click(f"[data-more='{name}']")
+    title, body = sheet(page)
+    assert title and len(body) > 40, (title, body)
+    looks_right(page, f"more-{name}")
+    page.click("#sheet-close")
+    assert not page.is_visible("#sheet")
+
+
+def test_home_remembers_after_a_restart(page):
+    faults_both(page)
+    go_home(page)
+    lamps = "els => Object.fromEntries(els.map((e) => [e.id, e.innerText.replace(/\\s+/g, ' ')]))"
+    before = page.eval_on_selector_all("#chooser .lamp[id]", lamps)
+    HOME["restart"]()
+    page.wait_for_timeout(500)
+    page.errors.clear()                     # the page's own calls while it was down
+    page.goto(BASE + "/")
+    page.wait_for_timeout(1500)
+    after = page.eval_on_selector_all("#chooser .lamp[id]", lamps)
+    looks_right(page, "home-after-restart")
+    for lamp in ("lamp-faults", "lamp-abs", "lamp-outputs", "lamp-pump", "lamp-bleed"):
+        assert before[lamp] not in ("Not run", "Not read"), before
+        word = before[lamp].split(" ")[0]
+        assert after[lamp].startswith(word) and ":" in after[lamp], (lamp, before[lamp], after[lamp])
+        assert "was" in page.get_attribute(f"#{lamp}", "class").split(), lamp
+    faults_start(page)
+    page.wait_for_timeout(800)
+    for unit in ("engine", "abs"):
+        text = page.inner_text(f"#fc-{unit}-body")
+        assert text.startswith("From ") and "Press Read to see what's there now." in text, text
+    looks_right(page, "faults-after-restart")
+    page.click("#fc-abs-body [data-key='01-05']")          # still says what to check
+    assert "01-05" in sheet(page)[0]
+    page.keyboard.press("Escape")
+    abs_start(page)
+    page.wait_for_timeout(600)
+    looks_right(page, "abs-after-restart")
+    quick_start(page)
+    page.wait_for_timeout(600)
+    assert "From the last check." in page.inner_text("#qc-list")
+    assert page.locator("#qc-list .lamp.was small").count() == 4       # each one dated
+    looks_right(page, "quick-after-restart")
+    assert not page.errors

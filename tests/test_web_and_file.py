@@ -1,6 +1,7 @@
 """The web rules (127.0.0.1, Host check, X-Launcher on POSTs) and the single-file deploy."""
 import ast
 import http.client
+import json
 import sys
 import threading
 from pathlib import Path
@@ -48,7 +49,7 @@ def test_other_hosts_are_refused(server, host):
 
 @pytest.mark.parametrize("path", ["/api/abstools/clear", "/api/abstools/pump", "/api/ecuinfo",
                                   "/api/start/d2", "/api/poweroff", "/api/stop",
-                                  "/api/selfupdate/install", "/api/selfupdate/rollback"])
+                                  "/api/selfupdate/install", "/api/selfupdate/rollback", "/api/night"])
 def test_posts_need_the_launcher_header(server, path):
     assert ask(server, "POST", path) == 403
     assert ask(server, "POST", path, headers={"X-Launcher": "0"}) == 403
@@ -57,6 +58,31 @@ def test_posts_need_the_launcher_header(server, path):
 
 def test_post_with_the_header_gets_through(server):
     assert ask(server, "POST", "/api/stop", headers={"X-Launcher": "1"}) == 200
+
+
+def test_night_mode_is_kept_on_the_pi(launcher, server, monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, "SCREEN_FILE", tmp_path / "screen.json")
+
+    def talk(method, path, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", server, timeout=5)
+        conn.request(method, path, body=None if body is None else json.dumps(body),
+                     headers={"Host": f"127.0.0.1:{server}", "X-Launcher": "1", "Content-Type": "application/json"})
+        r = conn.getresponse()
+        out = r.status, r.read().decode()
+        conn.close()
+        return out
+
+    def dark():
+        return '<html lang="en" data-theme="night">' in talk("GET", "/")[1]
+    assert not dark() and json.loads(talk("GET", "/api/health")[1])["night"] is False
+    assert talk("POST", "/api/night", {"on": True}) == (200, '{"night": true}')
+    assert dark() and json.loads(talk("GET", "/api/health")[1])["night"] is True
+    for bad in ({}, {"on": "yes"}, {"on": 1}):
+        assert talk("POST", "/api/night", bad)[0] == 409
+    assert dark()
+    assert talk("POST", "/api/night", {"on": False})[0] == 200 and not dark()
+    (tmp_path / "screen.json").write_text("nonsense")
+    assert not dark()
 
 
 def test_listens_on_loopback_only(launcher, monkeypatch):

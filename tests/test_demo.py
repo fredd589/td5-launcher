@@ -116,7 +116,7 @@ def wait_text(page, selector, pattern, timeout=40000):
 
 def test_demo_home_reads_and_clears(demo):
     page = demo
-    assert page.text_content("#veh-name") == "Defender Td5, no air con"
+    assert page.text_content("#veh-name") == "Defender Td5"
     page.click("#open-quick")
     page.click("#qc-run")
     wait_text(page, "#quick", "Battery")
@@ -126,7 +126,7 @@ def test_demo_home_reads_and_clears(demo):
     wait_text(page, "#faults", "Stored faults")
     page.click("[data-fc='engine-ask']")
     page.click("[data-fc='engine-clear']")
-    wait_text(page, "#faults", "air conditioning")
+    wait_text(page, "#fc-engine-body", "cleared its fault codes")
     assert not page.errors and not page.leaked, (page.errors, page.leaked)
 
 
@@ -167,9 +167,31 @@ def test_demo_asks_if_a_test_worked(demo):
     page.click("#abstool-body [data-worked='true']")
     wait_text(page, "#abstool-body .lamp", "Heard", timeout=5000)
     page.click("#home")
+    wait_text(page, "#lamp-outputs", "1 didn't work", timeout=5000)      # Home follows the answers
     page.click("#open-history")
     wait_text(page, "#hist-list", "Tests: \\d+ worked")
     assert "Engine ECU, output tests" in (page.get_attribute("#hist-frame", "srcdoc") or "")
+    assert not page.errors and not page.leaked, (page.errors, page.leaked)
+
+
+def test_demo_home_remembers_and_goes_dark(demo):
+    """Home starts with the recorded results and their dates, as on a Pi that's been restarted."""
+    page = demo
+    for lamp in ("lamp-faults", "lamp-abs", "lamp-pump", "lamp-outputs", "lamp-brake", "lamp-bleed"):
+        assert "was" in page.get_attribute(f"#{lamp}", "class").split(), (lamp, page.inner_text(f"#{lamp}"))
+    page.click("#night")
+    page.wait_for_timeout(3500)                           # past a health poll
+    assert page.evaluate("document.documentElement.dataset.theme") == "night"
+    page.click("#open-faults")
+    wait_text(page, "#fc-abs-body", "^From ")
+    page.click("#fc-abs-body [data-fault]")
+    wait_text(page, "#sheet-body", "saved ABS report")
+    page.click("#sheet-body [data-report]")
+    page.wait_for_timeout(1000)
+    assert '<html lang="en" data-theme="night">' in page.get_attribute("#hist-frame", "srcdoc")
+    page.click("#night")
+    page.wait_for_timeout(500)
+    assert '<html lang="en">' in page.get_attribute("#hist-frame", "srcdoc")
     assert not page.errors and not page.leaked, (page.errors, page.leaked)
 
 
@@ -183,7 +205,7 @@ def test_demo_history_shows_its_reports(demo):
     page.click("#open-vehicle")
     page.click("[data-model='discovery2']")
     page.wait_for_timeout(500)
-    assert page.text_content("#veh-name") == "Discovery 2 Td5, no air con"
+    assert page.text_content("#veh-name") == "Discovery 2 Td5"
     assert not page.errors and not page.leaked, (page.errors, page.leaked)
 
 

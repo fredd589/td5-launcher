@@ -7,16 +7,24 @@
 <style>
 /*FONTS*/
   /* Daylight palette taken from a Defender: bare aluminium panels, Bronze Green, and the dash's
-     tell-tale lamps. Colour only ever means status; everything else stays alloy and bronze. */
+     tell-tale lamps. Colour only ever means status; everything else stays alloy and bronze.
+     Ink is text and lines, bronze is what's filled in: the same by day, but not at night.
+     Type: nothing smaller than 15px, which is 2.3 mm on the Pi's 7" screen. */
   :root { color-scheme:light;
     --paper:#ffffff; --alloy:#e8ece7; --alloy-press:#d9dfd8; --rivet:#b5beb4;
-    --bronze:#2d3e33; --bronze-press:#1f2c24; --muted:#56615a;
-    --go:#1e8449; --go-wash:#dff1e5;
-    --amber:#f0a020; --amber-ink:#8a4b00; --amber-wash:#fff0d6;
-    --stop:#c62d22; --stop-wash:#fbe3e0; }
+    --ink:#2d3e33; --bronze:#2d3e33; --bronze-press:#1f2c24; --muted:#4f5a53; --plate:#f7d117;
+    --go:#1e8449; --go-ink:#186f3c; --go-wash:#dff1e5;
+    --amber:#f0a020; --amber-ink:#8a4b00; --amber-wash:#fff0d6; --amber-press:#ffe3b0; --on-amber:#2d3e33;
+    --stop:#c62d22; --stop-ink:#c62d22; --stop-line:#e6a39d; --stop-wash:#fbe3e0; }
+  :root[data-theme="night"] { color-scheme:dark;
+    --paper:#121815; --alloy:#1e2722; --alloy-press:#2b3730; --rivet:#3d4a42;
+    --ink:#c6d0c8; --bronze:#476352; --bronze-press:#38503f; --muted:#95a299; --plate:#c9ac1e;
+    --go:#1c7a43; --go-ink:#5fc98a; --go-wash:#16301f;
+    --amber:#d08a1a; --amber-ink:#f0b356; --amber-wash:#322712; --amber-press:#463617; --on-amber:#1a1408;
+    --stop:#b3271d; --stop-ink:#ff8a7e; --stop-line:#6d2a24; --stop-wash:#371a17; }
   * { box-sizing:border-box; }
-  html, body { margin:0; height:100%; background:var(--paper); color:var(--bronze);
-               font:16px/1.4 "Fira Sans", "DejaVu Sans", sans-serif; user-select:none; -webkit-user-select:none; }
+  html, body { margin:0; height:100%; background:var(--paper); color:var(--ink);
+               font:17px/1.4 "Fira Sans", "DejaVu Sans", sans-serif; user-select:none; -webkit-user-select:none; }
   body { display:flex; flex-direction:column; }
   button { font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:transparent; }
   button:disabled { opacity:.45; cursor:default; }
@@ -38,7 +46,7 @@
   #chips { flex:1; min-width:0; height:40px; display:flex; flex-direction:row-reverse; flex-wrap:wrap;
            align-content:flex-start; align-items:center; gap:4px 2px; padding-top:2px; overflow:hidden; }
   .chip { flex:0 0 auto; display:inline-flex; align-items:center; gap:7px; height:36px; padding:0 9px;
-          border:0; border-radius:18px; background:transparent; font-size:14px; font-weight:500;
+          border:0; border-radius:18px; background:transparent; font-size:16px; font-weight:500;
           white-space:nowrap; max-width:190px; }
   button.chip { border:2px solid var(--rivet); background:var(--paper); }
   .chip span { overflow:hidden; text-overflow:ellipsis; }
@@ -49,14 +57,16 @@
   .chip.amber::before { background:var(--amber); box-shadow:0 0 0 3px var(--amber-wash); }
   .chip.bad { color:#fff; background:var(--stop); border-color:var(--stop); font-weight:700; }
   .chip.bad::before { background:#fff; }
-  .chip.bare { font-size:17px; font-weight:700; font-variant-numeric:tabular-nums; padding:0 6px; }
+  .chip.bare { font-size:18px; font-weight:700; font-variant-numeric:tabular-nums; padding:0 6px; }
   .chip.bare::before { display:none; }
   .hbtn { flex:none; display:inline-flex; align-items:center; gap:7px; min-height:44px; padding:0 11px;
           border:2px solid var(--rivet); border-radius:10px; background:var(--paper); font-weight:700;
           white-space:nowrap; font-variant-numeric:tabular-nums; }
   .hbtn svg { flex:none; }
   .hbtn:active { background:var(--alloy-press); }
-  #power { color:var(--stop); border-color:#e6a39d; }
+  #night { padding:0 10px; }
+  #night[aria-pressed="true"] { background:var(--bronze); border-color:var(--bronze); color:#fff; }
+  #power { color:var(--stop-ink); border-color:var(--stop-line); }
   #power.armed { color:#fff; background:var(--stop); border-color:var(--stop); }
 
   /* ---- shared pieces ---- */
@@ -64,27 +74,30 @@
   iframe { position:absolute; inset:0; width:100%; height:100%; border:0; background:#fff; }
   .panel { position:absolute; inset:0; overflow:auto; padding:14px 22px 16px; }
   h1 { margin:0; font-size:26px; font-weight:800; letter-spacing:-.01em; line-height:1.15; }
-  .note { margin:0; color:var(--muted); font-size:15px; }
+  .note { margin:0; color:var(--muted); font-size:17px; }
   .btn { min-height:48px; padding:0 18px; border:2px solid var(--rivet); border-radius:10px;
          background:var(--paper); font-weight:700; white-space:nowrap; }
   .btn:active { background:var(--alloy-press); }
   .btn.primary { background:var(--bronze); border-color:var(--bronze); color:#fff; }
   .btn.primary:active { background:var(--bronze-press); }
-  .btn.quiet { border-color:transparent; background:transparent; color:var(--bronze);
+  .btn.quiet { border-color:transparent; background:transparent; color:var(--ink);
                text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:4px; }
   .row { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
   pre { margin:0; max-height:220px; overflow:auto; text-align:left; background:var(--alloy);
-        border-radius:8px; padding:10px 12px; font-size:12px; line-height:1.45; white-space:pre-wrap;
+        border-radius:8px; padding:10px 12px; font-size:15px; line-height:1.45; white-space:pre-wrap;
         user-select:text; -webkit-user-select:text; }
 
   /* Tell-tale lamps: off is alloy, lit is the status colour with a halo, like a lamp in the dash. */
   .lamp { display:grid; place-items:center; min-height:56px; padding:4px 8px; border-radius:8px;
           border:2px solid var(--rivet); background:var(--alloy); color:var(--muted);
-          font-size:15px; font-weight:800; line-height:1.1; text-align:center; }
+          font-size:16px; font-weight:800; line-height:1.1; text-align:center; }
   .lamp.pass { background:var(--go); border-color:var(--go); color:#fff; box-shadow:0 0 0 5px var(--go-wash); }
-  .lamp.check { background:var(--amber); border-color:var(--amber); color:var(--bronze); box-shadow:0 0 0 5px var(--amber-wash); }
+  .lamp.check { background:var(--amber); border-color:var(--amber); color:var(--on-amber); box-shadow:0 0 0 5px var(--amber-wash); }
   .lamp.fail { background:var(--stop); border-color:var(--stop); color:#fff; box-shadow:0 0 0 5px var(--stop-wash); }
-  .lamp.sm { min-height:28px; padding:2px 10px; border-radius:6px; font-size:13px; box-shadow:none; }
+  .lamp.sm { min-height:28px; padding:2px 10px; border-radius:6px; font-size:15px; box-shadow:none; }
+  .lamp small { display:block; margin-top:3px; font-size:15px; font-weight:600; }
+  /* A result from before the launcher last started: an outline and its date, not a lit lamp. */
+  .lamp.was { align-content:center; background:var(--paper); color:var(--ink); box-shadow:none; border-width:3px; }
   .busy { animation:blink 1.4s steps(1, end) infinite; }
   @keyframes blink { 50% { background:var(--alloy); border-color:var(--rivet); color:var(--muted); box-shadow:none; } }
   @media (prefers-reduced-motion: reduce) { .busy { animation:none; } }
@@ -92,22 +105,22 @@
   /* ---- home ---- */
   #chooser { display:flex; flex-direction:column; gap:12px; }
   .group { display:flex; flex-direction:column; gap:10px; min-height:0; }
-  .group > h2 { margin:0; font-size:15px; font-weight:700; color:var(--muted); }
+  .group > h2 { margin:0; font-size:17px; font-weight:700; color:var(--muted); }
   .tile { position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:4px;
           min-height:0; padding:14px 16px; border:2px solid var(--rivet); border-radius:12px;
           background:var(--alloy); text-align:left; }
-  .tile:active { background:var(--alloy-press); border-color:var(--bronze); }
+  .tile:active { background:var(--alloy-press); border-color:var(--ink); }
   .tile.running { border-color:var(--go); }
   .tile b { font-size:27px; font-weight:800; line-height:1.1; letter-spacing:-.01em; }
-  .tile .sub { font-size:14px; font-weight:500; color:var(--muted); }
-  .tile .desc { margin-top:10px; font-size:15px; }
+  .tile .sub { font-size:16px; font-weight:500; color:var(--muted); }
+  .tile .desc { margin-top:10px; font-size:17px; }
   .tile .go { margin-top:auto; align-self:stretch; display:flex; align-items:center; justify-content:center;
-              min-height:48px; border-radius:8px; background:var(--bronze); color:#fff; font-size:17px; font-weight:700; }
+              min-height:48px; border-radius:8px; background:var(--bronze); color:#fff; font-size:19px; font-weight:700; }
   .tile:active .go { background:var(--bronze-press); }
   .tile .lamp { position:absolute; top:12px; right:12px; }
   .tag { margin-top:8px; padding:2px 9px; border:2px solid currentColor; border-radius:6px;
-         font-size:13px; font-weight:700; background:var(--paper); }
-  .tag.ro { color:var(--go); }  .tag.rw { color:var(--amber-ink); }
+         font-size:15px; font-weight:700; background:var(--paper); }
+  .tag.ro { color:var(--go-ink); }  .tag.rw { color:var(--amber-ink); }
   .home-foot { display:flex; align-items:center; gap:8px; padding-top:10px; border-top:2px solid var(--alloy); }
   .home-foot .note { flex:1; }
 
@@ -119,7 +132,7 @@
   .panel-head > :first-child { justify-self:start; }
   .pre { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin:0; padding:0; list-style:none; }
   .pre li { display:inline-flex; align-items:center; gap:7px; padding:4px 12px; border-radius:16px;
-            background:var(--alloy); font-size:14px; font-weight:500; }
+            background:var(--alloy); font-size:16px; font-weight:500; }
   .pre li::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--bronze); }
   .work > .note { text-align:center; }
 
@@ -128,16 +141,16 @@
           min-height:62px; padding:6px 8px 6px 12px; border:2px solid var(--rivet); border-radius:12px; }
   .step.done { background:var(--alloy); border-color:var(--alloy); }
   .step .n { width:32px; height:32px; border-radius:50%; display:grid; place-items:center;
-             border:2px solid var(--bronze); font-weight:800; font-variant-numeric:tabular-nums; }
+             border:2px solid var(--ink); font-weight:800; font-variant-numeric:tabular-nums; }
   .step.done .n { background:var(--bronze); color:#fff; }
-  .step b { display:block; font-size:18px; font-weight:700; }
-  .step small { display:block; color:var(--muted); font-size:14px; }
+  .step b { display:block; font-size:20px; font-weight:700; }
+  .step small { display:block; color:var(--muted); font-size:16px; }
   .step .btn { min-height:46px; width:100%; padding:0 10px; }
   .readout { display:flex; flex-direction:column; align-items:flex-end; gap:3px; }
   .readout .pair { display:flex; gap:6px; }
-  .readout small { font-size:12px; }
+  .readout small { font-size:15px; }
   .mini { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px; border-radius:6px;
-          border:2px solid var(--rivet); background:var(--paper); font-size:13px; font-weight:700; color:var(--muted); }
+          border:2px solid var(--rivet); background:var(--paper); font-size:15px; font-weight:700; color:var(--muted); }
   .mini::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--rivet); }
   .mini.on { background:var(--bronze); border-color:var(--bronze); color:#fff; }
   .mini.on::before { background:#fff; }
@@ -146,132 +159,143 @@
              border:2px solid var(--rivet); border-radius:12px; background:var(--paper); text-align:left; }
   .verdict .lamp { min-height:92px; font-size:24px; letter-spacing:-.01em; }
   .verdict .body { min-width:0; }
-  .verdict .lead { margin:0 0 6px; font-size:17px; font-weight:500; }
-  .verdict ul { margin:0; padding-left:20px; }
+  .verdict .lead { margin:0 0 6px; font-size:19px; font-weight:500; }
+  .verdict ul:not(.faults, .changes) { margin:0; padding-left:20px; }
   .verdict li { margin:2px 0; }
-  .verdict .fine { margin:8px 0 0; color:var(--muted); font-size:13px; }
-  .verdict h3 { margin:10px 0 4px; font-size:15px; font-weight:700; color:var(--muted); }
+  .verdict .fine { margin:8px 0 0; color:var(--muted); font-size:16px; }
+  .verdict h3 { margin:10px 0 4px; font-size:17px; font-weight:700; color:var(--muted); }
   .verdict h3:first-child { margin-top:0; }
   .faults { list-style:none; margin:0; padding:0; }
-  .faults li { display:flex; align-items:baseline; gap:10px; margin:3px 0; font-size:16px; }
+  .faults li { display:flex; align-items:baseline; gap:10px; margin:3px 0; font-size:18px; }
   .faults .code { flex:none; min-width:58px; padding:1px 7px; border-radius:6px; background:var(--alloy);
                   font-weight:700; font-variant-numeric:tabular-nums; text-align:center; }
   .faults li.hl { font-weight:700; }
-  .faults li.hl .code { background:var(--amber); }
+  .faults li.hl .code { background:var(--amber); color:var(--on-amber); }
+  /* a fault you can tap for what it means */
+  .faults li.tap { margin:4px 0; }
+  .fault { width:100%; min-height:44px; display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:10px;
+           padding:5px 10px 5px 8px; border:2px solid var(--rivet); border-radius:10px; background:var(--paper);
+           font-size:18px; font-weight:inherit; line-height:1.25; text-align:left; }
+  .fault:active { background:var(--alloy-press); }
+  .fault > :first-child:not(.code) { grid-column:1 / 3; }
+  .fault::after { content:""; width:9px; height:9px; margin-right:3px; border:solid var(--muted); border-width:3px 3px 0 0;
+                  transform:rotate(45deg); }
+  .faults.eng .fault { border-left:6px solid var(--stop); }
+  .faults.eng .stored .fault { border-left-color:var(--amber); }
+  .was-note { margin:0 0 8px; padding:6px 10px; border-radius:8px; background:var(--alloy); font-weight:500; }
   .hint { margin:8px 0 0; padding:6px 10px; border-left:4px solid var(--amber); background:var(--amber-wash);
-          border-radius:0 8px 8px 0; font-size:14px; }
+          border-radius:0 8px 8px 0; font-size:16px; }
   /* ---- ABS tools ---- */
   .abs-actions { display:flex; align-items:center; gap:10px; }
   .abs-actions .note { flex:1; }
-  .abs-actions .btn { min-height:44px; padding:0 14px; }
-  .btn.danger { border-color:var(--stop); color:var(--stop); }
+  .abs-actions .btn { flex:1; min-height:46px; padding:0 14px; }
+  .btn.danger { border-color:var(--stop); color:var(--stop-ink); }
   .btn.danger.solid { background:var(--stop); color:#fff; }
   .confirm { display:grid; grid-template-columns:150px 1fr; gap:18px; padding:16px; border-radius:12px;
              border:2px solid var(--amber); background:var(--amber-wash); }
   .confirm.danger { border-color:var(--stop); background:var(--stop-wash); }
-  .confirm ol { margin:0; padding-left:22px; font-size:16px; }
+  .confirm ol { margin:0; padding-left:22px; font-size:18px; }
   .confirm li { margin:4px 0; }
-  .confirm .fine { margin:10px 0 0; font-size:13px; color:var(--muted); }
+  .confirm .fine { margin:10px 0 0; font-size:16px; color:var(--muted); }
   .live { display:grid; grid-template-columns:1.15fr 1fr; gap:12px; flex:1; min-height:0; }
   .card { border:2px solid var(--rivet); border-radius:12px; padding:10px 14px; min-width:0; }
-  .card h3 { margin:0 0 6px; font-size:15px; color:var(--muted); }
+  .card h3 { margin:0 0 6px; font-size:17px; color:var(--muted); }
   .card + .card { margin-top:0; }
   .wheels { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   .wheel { padding:4px 10px; border-radius:10px; background:var(--alloy); }
-  .wheel small { display:block; color:var(--muted); font-size:13px; font-weight:500; }
-  .wheel b { font-size:20px; font-variant-numeric:tabular-nums; }
-  .wheel.warn { background:var(--amber); }
-  .wheel .spin { display:flex; justify-content:space-between; gap:6px; font-size:13px; color:var(--muted); }
-  .wheel .turned { color:var(--go); font-weight:700; }
+  .wheel small { display:block; color:var(--muted); font-size:16px; font-weight:500; }
+  .wheel b { font-size:21px; font-variant-numeric:tabular-nums; }
+  .wheel.warn, .wheel.warn :is(small, .spin) { background:var(--amber); color:var(--on-amber); }
+  .wheel .spin { display:flex; justify-content:space-between; gap:6px; font-size:15px; color:var(--muted); }
+  .wheel .turned { color:var(--go-ink); font-weight:700; }
   .wheel.turning { box-shadow:inset 0 0 0 2px var(--go); }
-  .changes { list-style:none; margin:6px 0 0; padding:0; font-size:14px; }
+  .changes { list-style:none; margin:6px 0 0; padding:0; font-size:17px; }
   .changes li { display:flex; gap:8px; margin:2px 0; }
   .changes .at { color:var(--muted); font-variant-numeric:tabular-nums; min-width:38px; }
-  .changes .came { color:var(--stop); font-weight:700; }
-  .changes .went { color:var(--go); font-weight:700; }
+  .changes .came { color:var(--stop-ink); font-weight:700; }
+  .changes .went { color:var(--go-ink); font-weight:700; }
   /* what's changed since the last check */
-  .diff { margin:0 0 8px; padding:6px 10px; border-left:4px solid var(--bronze); border-radius:0 8px 8px 0; background:var(--alloy); }
-  .diff h3, .fc-body .diff h3, .verdict .diff h3 { margin:0; font-size:14px; font-weight:700; color:var(--muted); }
-  .diff .changes { margin-top:2px; font-size:15px; }
+  .diff { margin:0 0 8px; padding:6px 10px; border-left:4px solid var(--ink); border-radius:0 8px 8px 0; background:var(--alloy); }
+  .diff h3, .fc-body .diff h3, .verdict .diff h3 { margin:0; font-size:16px; font-weight:700; color:var(--muted); }
+  .diff .changes { margin-top:2px; font-size:17px; }
   .diff .changes li > :first-child { flex:none; }
-  .kv { display:flex; justify-content:space-between; gap:10px; margin:4px 0; font-size:15px; }
+  .kv { display:flex; justify-content:space-between; gap:10px; margin:4px 0; font-size:17px; }
   .kv b { font-variant-numeric:tabular-nums; }
-  .bitsraw { font-family:ui-monospace, monospace; font-size:14px; }
+  .bitsraw { font-family:ui-monospace, monospace; font-size:15px; }
   /* ---- fault codes ---- */
   .fc-grid { flex:1; min-height:0; display:grid; grid-template-columns:1fr 1fr; gap:12px; }
   .fc { display:flex; flex-direction:column; gap:8px; min-height:0; padding:12px 14px; }
   .fc-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-  .fc-head h2 { margin:0; font-size:20px; font-weight:800; }
+  .fc-head h2 { margin:0; font-size:21px; font-weight:800; }
   .fc-body { flex:1; min-height:0; overflow-y:auto; }
-  .fc-body h3 { margin:8px 0 3px; font-size:14px; font-weight:700; color:var(--muted); }
+  .fc-body h3 { margin:8px 0 3px; font-size:16px; font-weight:700; color:var(--muted); }
   .fc-body h3:first-child { margin-top:0; }
-  .fc-body .lead { margin:0 0 4px; font-size:16px; font-weight:500; }
+  .fc-body .lead { margin:0 0 4px; font-size:18px; font-weight:500; }
   .fc-body p { margin:4px 0; }
-  .fc-body .fine { margin:6px 0 0; font-size:13px; color:var(--muted); }
-  .fc-body ol { margin:0; padding-left:20px; font-size:15px; }
+  .fc-body .fine { margin:6px 0 0; font-size:16px; color:var(--muted); }
+  .fc-body ol { margin:0; padding-left:20px; font-size:17px; }
   .fc-body ol li { margin:3px 0; }
   .fc-body.ask { padding:8px 10px; border-radius:10px; border:2px solid var(--amber); background:var(--amber-wash); }
-  .faults.eng li { font-size:15px; margin:2px 0; }
-  .faults.eng li::before { content:""; flex:none; width:8px; height:8px; margin-top:6px; border-radius:50%; background:var(--stop); align-self:flex-start; }
-  .faults.eng li.stored::before { background:var(--amber); }
+  .faults.eng li { font-size:18px; margin:2px 0; }
   .fc-actions { display:flex; gap:10px; }
   .fc-actions .btn { flex:1; min-height:46px; padding:0 12px; }
-  .up-commits { margin:4px 0 0; padding:0; list-style:none; font-size:14px; }
+  .up-commits { margin:4px 0 0; padding:0; list-style:none; font-size:16px; }
   .up-commits li { display:grid; grid-template-columns:68px 52px 1fr; gap:6px; padding:2px 0; }
-  .up-commits code, .up-ver code { font-size:13px; }
-  .fc-body pre { max-height:150px; margin-top:6px; font-size:12px; }
+  .up-commits code, .up-ver code { font-size:15px; }
+  .fc-body pre { max-height:150px; margin-top:6px; font-size:15px; }
 
   /* ---- history, storage and the keypad ---- */
   .head-btns { display:flex; gap:8px; }
   .hist { flex:1; min-height:0; display:grid; grid-template-columns:290px 1fr; gap:12px; }
   .hist-side { display:flex; flex-direction:column; gap:8px; min-height:0; }
   .hist-reg { display:flex; align-items:center; gap:10px; padding:6px 8px 6px 12px; border-radius:12px; background:var(--alloy); }
-  .hist-reg small { display:block; font-size:13px; font-weight:700; color:var(--muted); }
+  .hist-reg small { display:block; font-size:15px; font-weight:700; color:var(--muted); }
   .hist-reg .btn { margin-left:auto; min-height:42px; padding:0 12px; }
-  .plate { display:inline-block; padding:1px 8px; border:2px solid var(--bronze); border-radius:6px; background:#f7d117;
-           font-size:18px; font-weight:800; letter-spacing:.04em; }
-  .plate.none { background:var(--paper); color:var(--muted); font-size:15px; font-weight:600; letter-spacing:0; }
+  .plate { display:inline-block; padding:1px 8px; border:2px solid #2d3e33; border-radius:6px; background:var(--plate); color:#1f2c24;
+           font-size:19px; font-weight:800; letter-spacing:.04em; }
+  .plate.none { background:var(--paper); color:var(--muted); font-size:16px; font-weight:600; letter-spacing:0; }
   .hist-list { flex:1; min-height:0; overflow-y:auto; margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:6px; }
   .hist-item { width:100%; display:grid; grid-template-columns:10px 1fr; gap:10px; padding:7px 10px; text-align:left;
                border:2px solid var(--rivet); border-radius:10px; background:var(--paper); }
-  .hist-item[aria-current="true"] { border-color:var(--bronze); background:var(--alloy); }
+  .hist-item[aria-current="true"] { border-color:var(--ink); background:var(--alloy); }
   .hist-item .dot { border-radius:4px; background:var(--rivet); }
   .hist-item .dot.fail { background:var(--stop); }  .hist-item .dot.check { background:var(--amber); }
   .hist-item .dot.pass { background:var(--go); }
-  .hist-item b { display:block; font-size:15px; }
-  .hist-item span span { display:block; font-size:13.5px; color:var(--muted); }
+  .hist-item b { display:block; font-size:17px; }
+  .hist-item span span { display:block; font-size:16px; color:var(--muted); }
   .hist-item .warn { color:var(--amber-ink); }
   .hist-view { display:flex; flex-direction:column; gap:8px; min-height:0; padding:8px; }
-  .hist-frame { position:relative; flex:1; min-height:0; border-radius:8px; overflow:hidden; background:#fff; }
+  .hist-frame { position:relative; flex:1; min-height:0; border-radius:8px; overflow:hidden; background:var(--paper); }
+  .hist-frame iframe { background:var(--paper); }
   .hist-frame .note { padding:20px; text-align:center; }
   .hist-acts { display:flex; gap:8px; }
   .hist-acts .btn { flex:1; min-height:46px; padding:0 8px; }
-  .hist-msg { min-height:21px; margin:0; font-size:14px; }
+  .hist-msg { min-height:21px; margin:0; font-size:16px; }
   .st-list { display:flex; flex-direction:column; gap:8px; }
   .drop { display:grid; grid-template-columns:104px 1fr; gap:14px; padding:10px 14px 10px 12px;
           border:2px solid var(--rivet); border-radius:12px; }
   .drop .lamp { align-self:start; }
-  .drop h2 { margin:0; font-size:18px; font-weight:800; }
-  .drop p { margin:2px 0 0; font-size:15px; }
-  .drop .fine { font-size:13.5px; color:var(--muted); }
+  .drop h2 { margin:0; font-size:20px; font-weight:800; }
+  .drop p { margin:2px 0 0; font-size:17px; }
+  .drop .fine { font-size:16px; color:var(--muted); }
   .drop pre { margin-top:6px; padding:6px 10px; max-height:110px; }
   .st-row { display:grid; grid-template-columns:1fr 100px auto; align-items:center; gap:14px; padding:8px 12px 8px 16px;
             border:2px solid var(--rivet); border-radius:12px; }
-  .st-row h2 { margin:0; font-size:18px; font-weight:800; }
-  .st-row p { margin:2px 0 0; font-size:14px; color:var(--muted); }
+  .st-row h2 { margin:0; font-size:20px; font-weight:800; }
+  .st-row p { margin:2px 0 0; font-size:16px; color:var(--muted); }
   .st-row .size { font-size:18px; font-weight:800; text-align:right; font-variant-numeric:tabular-nums; }
   .st-row .acts { display:flex; gap:8px; }
   .st-row .btn { min-height:46px; padding:0 14px; }
   #st-disk, #st-msg { text-align:center; }
   .keypad { position:fixed; inset:0; z-index:50; display:grid; place-items:center; background:rgba(31, 44, 36, .55); }
   .kp-box { width:min(760px, 96vw); display:flex; flex-direction:column; gap:10px; padding:14px;
-            border:3px solid var(--bronze); border-radius:14px; background:var(--paper); }
+            border:3px solid var(--ink); border-radius:14px; background:var(--paper); }
   .kp-head { display:flex; align-items:center; gap:14px; }
-  .kp-head b { font-size:18px; }
-  .kp-value { flex:1; min-height:52px; display:flex; align-items:center; padding:0 14px; border:2px solid var(--bronze);
+  .kp-head b { font-size:20px; }
+  .kp-value { flex:1; min-height:52px; display:flex; align-items:center; padding:0 14px; border:2px solid var(--ink);
               border-radius:8px; font-size:28px; font-weight:800; letter-spacing:.05em; }
-  .kp-value.reg { background:#f7d117; }
-  #kp-note { margin:-4px 0 0; font-size:14px; }
+  .kp-value.reg { background:var(--plate); color:#1f2c24; }
+  #kp-note { margin:-4px 0 0; font-size:16px; }
   #kp-note:empty { display:none; }
   .kp-keys { display:grid; grid-template-columns:repeat(10, 1fr); gap:6px; }
   .kp-keys.num { grid-template-columns:repeat(3, 1fr); width:340px; align-self:center; }
@@ -279,18 +303,18 @@
   .kp-keys button:active { background:var(--alloy-press); }
   .kp-keys .wide { grid-column:span 3; font-size:16px; }
   .kp-keys.num .wide { grid-column:span 2; font-size:20px; }
-  .kp-keys .del { font-size:15px; }
+  .kp-keys .del { font-size:16px; }
   .rec-box { width:min(700px, 96vw); }
   .rec-opts { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
   .rec-opt { display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:14px 16px; text-align:left;
              border:2px solid var(--rivet); border-radius:12px; background:var(--paper); }
   .rec-opt:active { background:var(--alloy-press); }
   .rec-opt b { font-size:20px; font-weight:800; }
-  .rec-opt span { font-size:15px; line-height:1.35; color:var(--muted); }
+  .rec-opt span { font-size:17px; line-height:1.35; color:var(--muted); }
   .rec-opt.diag { border-color:var(--amber); background:var(--amber-wash); }
-  .rec-opt.diag:active { background:#ffe3b0; }
-  .rec-opt .tag { padding:2px 8px; border-radius:6px; background:var(--amber); color:var(--bronze);
-                  font-size:13px; font-weight:800; letter-spacing:.03em; text-transform:uppercase; }
+  .rec-opt.diag:active { background:var(--amber-press); }
+  .rec-opt .tag { padding:2px 8px; border-radius:6px; background:var(--amber); color:var(--on-amber);
+                  font-size:15px; font-weight:800; letter-spacing:.03em; text-transform:uppercase; }
   .mark-keys { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; }
   .mark-keys button { min-height:76px; border:2px solid var(--rivet); border-radius:10px; background:var(--alloy);
                       font-size:20px; font-weight:700; }
@@ -298,32 +322,49 @@
   .kp-foot { display:flex; justify-content:flex-end; gap:10px; }
   .kp-foot .btn { min-width:120px; }
 
+  /* ---- the sheet: a fault's details, and the long explanations behind More ---- */
+  .sheet-box { width:min(900px, 96vw); max-height:92vh; }
+  .sheet-box .kp-head { justify-content:space-between; }
+  .sheet-box .kp-head b { font-size:22px; line-height:1.2; }
+  .sheet-body { flex:1; min-height:0; overflow-y:auto; font-size:18px; line-height:1.45; }
+  .sheet-body p { margin:0 0 10px; }
+  .sheet-body h3 { margin:14px 0 4px; font-size:17px; font-weight:700; color:var(--muted); }
+  .sheet-body h3:first-child { margin-top:0; }
+  .sheet-body :is(ol, ul) { margin:0; padding-left:24px; }
+  .sheet-body li { margin:5px 0; }
+  .seen { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .seen button { min-height:46px; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:4px 12px;
+                 border:2px solid var(--rivet); border-radius:10px; background:var(--paper); font-size:17px; text-align:left; }
+  .seen button:active { background:var(--alloy-press); }
+  .seen .now { color:var(--stop-ink); font-weight:700; }
+
   /* ---- home: start here, engine ECU, ABS ---- */
   .home3 { flex:1; min-height:0; display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; }
   .col { display:flex; flex-direction:column; gap:9px; min-height:0; }
-  .col > h2 { margin:0; font-size:15px; font-weight:700; color:var(--muted); }
+  .col > h2 { margin:0; font-size:17px; font-weight:700; color:var(--muted); }
   .tile.hero { flex:2.3; }
   .tile.hero b { font-size:30px; }
   .tile.hero .desc { margin-top:6px; }
-  .item { flex:1; min-height:0; max-height:118px; display:grid; grid-template-columns:86px 1fr; align-items:center;
-          gap:12px; padding:7px 12px 7px 7px; border:2px solid var(--rivet); border-radius:12px;
+  .item { flex:1; min-height:0; max-height:118px; display:grid; grid-template-columns:98px 1fr; align-items:center;
+          gap:12px; padding:6px 10px 6px 6px; border:2px solid var(--rivet); border-radius:12px;
           background:var(--paper); text-align:left; }
-  .item:active { background:var(--alloy); border-color:var(--bronze); }
-  .item .lamp { align-self:stretch; min-height:46px; padding:4px; font-size:13.5px; }
-  .item .lamp.icon { color:var(--bronze); background:var(--paper); }
-  .item b { display:block; font-size:19px; font-weight:800; line-height:1.15; }
-  .item .desc { display:block; margin-top:2px; font-size:13.5px; line-height:1.3; color:var(--muted); }
-  .home-foot .other { font-size:14px; font-weight:700; color:var(--muted); }
+  .item:active { background:var(--alloy); border-color:var(--ink); }
+  .item .lamp { align-self:stretch; min-height:46px; padding:4px; font-size:15px; }
+  .item .lamp.icon { color:var(--ink); background:var(--paper); }
+  .lamp.icon svg { fill:var(--paper); }
+  .item b { display:block; font-size:21px; font-weight:800; line-height:1.15; }
+  .item .desc { display:block; margin-top:2px; font-size:16px; line-height:1.3; color:var(--muted); }
+  .home-foot .other { font-size:16px; font-weight:700; color:var(--muted); }
   .home-foot .veh { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:1px;
                     padding:0 12px; line-height:1.15; text-align:left; }
-  .home-foot .veh small { font-size:12px; font-weight:700; color:var(--muted); }
+  .home-foot .veh small { font-size:15px; font-weight:700; color:var(--muted); }
   .home-foot .veh.unset { border-color:var(--amber); background:var(--amber-wash); }
   .veh-rows { display:flex; flex-direction:column; gap:10px; }
   .veh-row { display:grid; grid-template-columns:1fr auto; align-items:center; gap:18px; padding:12px 16px;
              border:2px solid var(--rivet); border-radius:12px; }
   .veh-row h2 { margin:0; font-size:20px; font-weight:800; }
-  #veh-msg.saved { color:var(--go); font-weight:700; }
-  .veh-row p { margin:2px 0 0; font-size:15px; line-height:1.35; color:var(--muted); }
+  #veh-msg.saved { color:var(--go-ink); font-weight:700; }
+  .veh-row p { margin:2px 0 0; font-size:17px; line-height:1.35; color:var(--muted); }
   .veh-seg button { min-height:52px; padding:0 18px; font-size:17px; font-weight:700; }
   .veh-reg { display:flex; align-items:center; gap:10px; }
   #veh-plate { font-size:20px; }
@@ -333,50 +374,50 @@
   .qc { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:8px; }
   .qc-row { display:grid; grid-template-columns:150px 120px 1fr auto; align-items:center; gap:14px;
             padding:8px 12px; border:2px solid var(--rivet); border-radius:12px; background:var(--paper); }
-  .qc-row h2 { margin:0; font-size:18px; font-weight:800; }
+  .qc-row h2 { margin:0; font-size:20px; font-weight:800; }
   .qc-row .lamp { min-height:44px; }
-  .qc-row p { margin:0; font-size:15px; }
-  .qc-row .fine { margin-top:2px; font-size:13px; color:var(--muted); }
+  .qc-row p { margin:0; font-size:18px; }
+  .qc-row .fine { margin-top:2px; font-size:16px; color:var(--muted); }
   .qc-row .btn { min-height:42px; }
 
   /* ---- benches: output tests and ABS bleed ---- */
-  .bench { flex:1; min-height:0; display:grid; grid-template-columns:300px 1fr; gap:14px; }
+  .bench { flex:1; min-height:0; display:grid; grid-template-columns:330px 1fr; gap:14px; }
   .bench-side, .bench-main { display:flex; flex-direction:column; gap:10px; min-height:0; }
   .bench-card { padding:10px 14px; border:2px solid var(--rivet); border-radius:12px; background:var(--paper); }
-  .bench-card h2 { margin:0; font-size:18px; font-weight:800; }
-  .bench-card h3, .bench-main > h3 { margin:0 0 4px; font-size:15px; font-weight:800; }
-  .bench-card .note { font-size:14px; }
-  .readings { display:flex; gap:22px; margin-top:8px; font-size:13px; color:var(--muted); }
-  .readings b { display:block; font-size:24px; font-weight:800; color:var(--bronze); }
-  .bench-note { flex:1; min-height:0; overflow-y:auto; font-size:14px; line-height:1.4; }
+  .bench-card h2 { margin:0; font-size:20px; font-weight:800; }
+  .bench-card h3, .bench-main > h3 { margin:0 0 4px; font-size:17px; font-weight:800; }
+  .bench-card .note { font-size:16px; }
+  .readings { display:flex; gap:22px; margin-top:8px; font-size:16px; color:var(--muted); }
+  .readings b { display:block; font-size:24px; font-weight:800; color:var(--ink); }
+  .bench-note { flex:1; min-height:0; overflow-y:auto; font-size:17px; line-height:1.4; }
   .bench-note p { margin:0 0 6px; }
-  .bench-note .lead { font-size:15px; font-weight:700; }
+  .bench-note .lead { font-size:18px; font-weight:700; }
   .bench-note.warn { padding:8px 10px; border-radius:10px; background:var(--amber-wash); }
   .ot-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   .ot-inj { display:grid; grid-template-columns:repeat(5, 1fr); gap:8px; }
   .ot { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:2px; min-height:62px;
         padding:6px 12px; border:2px solid var(--rivet); border-radius:10px; background:var(--paper); text-align:left; }
   .ot:active { background:var(--alloy-press); }
-  .ot b { font-size:17px; font-weight:800; }
-  .ot span { font-size:12.5px; line-height:1.25; color:var(--muted); }
+  .ot b { font-size:18px; font-weight:800; }
+  .ot span { font-size:15px; line-height:1.25; color:var(--muted); }
   .ot.done { border-color:var(--go); }
   .ot.no { border-color:var(--amber); }
   .ot.bad { border-color:var(--stop); }
   .worked { margin:0 0 8px; padding:8px 10px; border-radius:10px; background:var(--alloy); }
-  .worked b { display:block; margin-bottom:6px; font-size:15px; }
+  .worked b { display:block; margin-bottom:6px; font-size:17px; }
   .worked div { display:flex; gap:8px; }
   .worked .btn { flex:1; min-height:46px; padding:0 8px; background:var(--paper); }
   .worked .btn[aria-pressed="true"] { background:var(--bronze); border-color:var(--bronze); color:#fff; }
-  .worked p, .bench-note .worked p { margin:6px 0 0; font-size:13px; color:var(--muted); }
+  .worked p, .bench-note .worked p { margin:6px 0 0; font-size:15px; color:var(--muted); }
   .verdict .worked { max-width:420px; margin:8px 0; }
   .ot.running { background:var(--amber-wash); border-color:var(--amber); }
   .ot:disabled { opacity:.5; }
   .ot-inj .ot { align-items:center; text-align:center; padding:6px; }
-  .steps ol { margin:0; padding-left:20px; font-size:14px; line-height:1.4; }
+  .steps ol { margin:0; padding-left:20px; font-size:16px; line-height:1.4; }
   .steps li { margin:0 0 6px; }
-  .steps .fine { margin:4px 0 0; font-size:13px; color:var(--muted); }
+  .steps .fine { margin:4px 0 0; font-size:16px; color:var(--muted); }
   .bl-acts { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-  .bl-acts .note { min-height:38px; margin-bottom:8px; }
+  .bl-acts .note { min-height:43px; margin-bottom:8px; }
   details { border:2px solid var(--alloy); border-radius:10px; }
   summary { min-height:40px; display:flex; align-items:center; padding:0 12px; font-weight:700; color:var(--muted); cursor:pointer; }
   details pre { border-radius:0 0 8px 8px; }
@@ -385,19 +426,19 @@
   #gauges { display:flex; flex-direction:column; gap:8px; padding:10px 18px 12px; }
   .g-bar { display:flex; align-items:center; gap:8px; min-height:44px; }
   .g-bar .seg button { min-height:40px; padding:0 12px; }
-  .g-bar .state { flex:1; min-width:0; display:flex; align-items:center; gap:9px; font-size:14px; font-weight:500; line-height:1.25; }
+  .g-bar .state { flex:1; min-width:0; display:flex; align-items:center; gap:9px; font-size:16px; font-weight:500; line-height:1.25; }
   .g-page { flex:1; min-height:0; }
   #g-drive { display:grid; grid-template-columns:450px 1fr; gap:0 22px; }
   #g-rec.on { background:var(--stop); border-color:var(--stop); color:#fff; font-variant-numeric:tabular-nums; }
   #g-rec.diag { line-height:1.1; }
-  #g-rec small { display:block; font-size:11px; font-weight:600; letter-spacing:.02em; }
+  #g-rec small { display:block; font-size:15px; font-weight:600; letter-spacing:.02em; }
   #g-rec.on::before { content:""; display:inline-block; width:10px; height:10px; margin-right:8px; border-radius:50%;
                       background:#fff; vertical-align:middle; }
   .g-bar .state::before { content:""; flex:0 0 12px; height:12px; border-radius:50%; background:var(--rivet); }
   .g-bar .state.ok::before { background:var(--go); box-shadow:0 0 0 4px var(--go-wash); }
   .g-bar .state.amber { color:var(--amber-ink); }
   .g-bar .state.amber::before { background:var(--amber); box-shadow:0 0 0 4px var(--amber-wash); }
-  .g-bar .state.bad { color:var(--stop); font-weight:700; }
+  .g-bar .state.bad { color:var(--stop-ink); font-weight:700; }
   .g-bar .state.bad::before { background:var(--stop); box-shadow:0 0 0 4px var(--stop-wash); }
   .g-bar .btn { min-height:40px; }
   .tach { align-self:center; width:100%; height:auto; display:block; }
@@ -406,42 +447,47 @@
   .arcs svg { width:100%; height:auto; display:block; }
   .g-tiles { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
   .g-tile { padding:8px 12px 9px; border-radius:10px; background:var(--alloy); min-width:0; }
-  .g-tile .k { display:block; font-size:13px; font-weight:500; color:var(--muted); }
+  .g-tile .k { display:block; font-size:16px; font-weight:500; color:var(--muted); }
   .g-tile .v { font-size:27px; font-weight:800; line-height:1.1; font-variant-numeric:tabular-nums; }
-  .g-tile .u { font-size:14px; font-weight:500; color:var(--muted); margin-left:3px; }
-  .g-tile .s { display:block; font-size:12px; color:var(--muted); line-height:1.25; margin-top:1px; }
+  .g-tile .u { font-size:16px; font-weight:500; color:var(--muted); margin-left:3px; }
+  .g-tile .s { display:block; font-size:15px; color:var(--muted); line-height:1.25; margin-top:1px; }
   .g-tile.warn .s { color:var(--amber-ink); font-weight:700; }
   .g-tile.warn .v { color:var(--amber-ink); }
-  .g-tile.hot .v { color:var(--stop); }
+  .g-tile.hot .v { color:var(--stop-ink); }
   .g-tile.pedals { display:flex; align-items:center; gap:8px; }
   .g-tile.pedals { padding:8px; gap:6px; }
-  .g-tile.pedals .mini { flex:1; min-width:0; justify-content:center; height:42px; padding:0 6px; font-size:14px; }
-  .dial-face { fill:var(--paper); stroke:var(--bronze); stroke-width:4; }
-  .dial-tick { stroke:var(--bronze); stroke-linecap:round; }
-  .dial-num { fill:var(--bronze); font-weight:800; text-anchor:middle; dominant-baseline:central; }
+  .g-tile.pedals .mini { flex:1; min-width:0; justify-content:center; height:42px; padding:0 4px; font-size:16px; gap:4px; }
+  .g-tile.pedals .mini::before { flex:none; }
+  .dial-face { fill:var(--paper); stroke:var(--ink); stroke-width:4; }
+  .dial-tick { stroke:var(--ink); stroke-linecap:round; }
+  .dial-num { fill:var(--ink); font-weight:800; text-anchor:middle; dominant-baseline:central; }
   .dial-red { fill:none; stroke:var(--stop); }
   .dial-track { fill:none; stroke:var(--alloy); stroke-linecap:round; }
-  .dial-fill { fill:none; stroke:var(--bronze); stroke-linecap:round; transition:stroke-dasharray .3s ease-out; }
+  .dial-fill { fill:none; stroke:var(--ink); stroke-linecap:round; transition:stroke-dasharray .3s ease-out; }
   .dial-fill.hot { stroke:var(--stop); }
-  .dial-val { fill:var(--bronze); font-weight:800; text-anchor:middle; font-variant-numeric:tabular-nums; }
-  .dial-val.hot { fill:var(--stop); }
+  .dial-val { fill:var(--ink); font-weight:800; text-anchor:middle; font-variant-numeric:tabular-nums; }
+  .dial-val.hot { fill:var(--stop-ink); }
   .dial-unit, .dial-lbl, .dial-end { fill:var(--muted); text-anchor:middle; }
   .dial-lbl { font-weight:700; }
+  .bal-ok { fill:var(--alloy); }  .bal-line { stroke:var(--rivet); }  .bal-zero { stroke:var(--ink); }
+  .bal-lbl { fill:var(--muted); }  .bal-bar, .bal-val { fill:var(--ink); }  .bal-bar.off { fill:var(--amber); }
+  .needle path, .hub { fill:var(--ink); }
+  .hub-dot { fill:var(--paper); }
   .needle { transform-box:view-box; transform-origin:200px 200px; transition:transform .3s cubic-bezier(.3,.7,.4,1); }
-  .peak { fill:var(--amber); stroke:var(--bronze); stroke-width:1.5; transform-box:view-box; }
+  .peak { fill:var(--amber); stroke:var(--ink); stroke-width:1.5; transform-box:view-box; }
   .peak-line { stroke:var(--amber); stroke-width:5; stroke-linecap:round; transform-box:view-box; }
 
   /* engine check page */
   #g-check { display:flex; flex-direction:column; gap:8px; overflow:auto; }
   .ec-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
   .ec-card { padding:8px 14px 8px; border:2px solid var(--alloy); border-radius:12px; min-width:0; }
-  .ec-card h2 { margin:0 0 4px; font-size:17px; font-weight:800; }
-  .ec-card svg { display:block; width:100%; height:auto; max-height:168px; }
-  .ec-note { margin:4px 0 0; font-size:14px; line-height:1.3; }
+  .ec-card h2 { margin:0 0 4px; font-size:19px; font-weight:800; }
+  .ec-card svg { display:block; width:100%; height:auto; max-height:188px; }
+  .ec-note { margin:4px 0 0; font-size:16px; line-height:1.3; }
   .ec-note.warn { color:var(--amber-ink); font-weight:700; }
   .tracks { display:flex; flex-direction:column; gap:9px; margin-top:8px; }
   .track { display:grid; grid-template-columns:64px 1fr 66px; align-items:center; gap:10px; }
-  .track .k { font-size:14px; font-weight:700; color:var(--muted); }
+  .track .k { font-size:16px; font-weight:700; color:var(--muted); }
   .track .bar { height:18px; border-radius:9px; background:var(--alloy); overflow:hidden; }
   .track .bar i { display:block; height:100%; width:0; background:var(--bronze); border-radius:9px; transition:width .25s ease-out; }
   .track .v { font-size:18px; font-weight:800; text-align:right; font-variant-numeric:tabular-nums; }
@@ -450,7 +496,7 @@
   .ec-tiles .g-tile .v { font-size:24px; }
   .ec-tiles .wide2 { grid-column:span 2; }
   .linkbtn { float:right; min-height:30px; padding:0 10px; border:2px solid var(--rivet); border-radius:8px;
-             background:var(--paper); font-size:13px; font-weight:700; }
+             background:var(--paper); font-size:15px; font-weight:700; }
   @media (prefers-reduced-motion: reduce) { .track .bar i { transition:none; } }
   @media (prefers-reduced-motion: reduce) { .needle, .dial-fill { transition:none; } }
   .tile.wide { min-height:0; flex-direction:row; align-items:center; gap:16px; padding:12px 14px; }
@@ -471,7 +517,7 @@
   .ecu-list { width:100%; margin:2px 0 0; }
   .ecu-list dt, .ecu-list dd { padding:7px 12px; }
   .ecu-list dd { font-size:18px; letter-spacing:.02em; }
-  .muted { color:var(--muted); font-weight:400; font-size:15px; letter-spacing:0; }
+  .muted { color:var(--muted); font-weight:400; font-size:16px; letter-spacing:0; }
 </style>
 </head>
 <body>
@@ -490,6 +536,9 @@
     <button type="button" class="chip" id="chip-net" hidden><span></span></button>
     <span class="chip bare" id="chip-clock"><span></span></span>
   </div>
+  <button type="button" class="hbtn" id="night" aria-label="Night mode" aria-pressed="false">
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M20.6 14.2A8.6 8.6 0 0 1 9.8 3.4a8.6 8.6 0 1 0 10.8 10.8Z"/></svg>
+  </button>
   <button type="button" class="hbtn" id="bright" hidden aria-label="Screen brightness">
     <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
       <circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/>
@@ -508,16 +557,16 @@
         <button type="button" class="tile hero" id="open-quick">
           <span class="lamp sm" id="lamp-quick">Not run</span>
           <b>Quick check</b>
-          <span class="desc">Engine and ABS fault codes.</span>
+          <span class="desc">Engine and ABS fault codes, battery and coolant.</span>
           <span class="go">Run it</span>
         </button>
         <button type="button" class="item" id="open-faults">
           <span class="lamp" id="lamp-faults">Not read</span>
-          <span><b>Fault codes</b><span class="desc">Engine ECU and ABS: read them, and clear them if you choose.</span></span>
+          <span><b>Fault codes</b><span class="desc">Read or clear, engine and ABS.</span></span>
         </button>
         <button type="button" class="item" id="open-history">
           <span class="lamp" id="lamp-history">None yet</span>
-          <span><b>History</b><span class="desc">Every read and clear, saved with the reg. PDF or USB stick.</span></span>
+          <span><b>History</b><span class="desc">Every check, saved as a report.</span></span>
         </button>
       </div>
       <div class="col">
@@ -525,21 +574,21 @@
         <button type="button" class="item" id="open-gauges">
           <span class="lamp icon" aria-hidden="true">
             <svg width="40" height="40" viewBox="0 0 64 64">
-              <circle cx="32" cy="32" r="29" fill="#fff" stroke="currentColor" stroke-width="4"/>
-              <path d="M44.4 17 A21 21 0 0 1 50 46" fill="none" stroke="#c62d22" stroke-width="5"/>
+              <circle cx="32" cy="32" r="29" stroke="currentColor" stroke-width="4"/>
+              <path d="M44.4 17 A21 21 0 0 1 50 46" fill="none" style="stroke:var(--stop)" stroke-width="5"/>
               <path d="M32 32 L20 18" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
               <circle cx="32" cy="32" r="5" fill="currentColor"/>
             </svg>
           </span>
-          <span><b>Live data</b><span class="desc">Gauges, injector balance and the pedal tracks. Record a drive.</span></span>
+          <span><b>Live data</b><span class="desc">Gauges, injectors and pedal.</span></span>
         </button>
         <button type="button" class="item" id="open-outputs">
           <span class="lamp" id="lamp-outputs">Not run</span>
-          <span><b>Output tests</b><span class="desc">Fuel pump, glow plugs, warning lamp, gauges, injector click.</span></span>
+          <span><b>Output tests</b><span class="desc">Fuel pump, glow plugs, injectors.</span></span>
         </button>
         <button type="button" class="item" id="open-brake">
           <span class="lamp" id="lamp-brake">Not run</span>
-          <span><b>Brake switch</b><span class="desc">Pedal sensor readings, with a pass or fail.</span></span>
+          <span><b>Brake switch</b><span class="desc">Pass or fail, from the pedal.</span></span>
         </button>
         <button type="button" class="item" id="open-ecu">
           <span class="lamp" id="lamp-ecu">Not read</span>
@@ -550,7 +599,7 @@
         <h2>ABS</h2>
         <button type="button" class="item" id="open-abs">
           <span class="lamp" id="lamp-abs">Not run</span>
-          <span><b>ABS check</b><span class="desc">Faults with hints, wheel sensors and a live view.</span></span>
+          <span><b>ABS check</b><span class="desc">Faults and wheel sensors.</span></span>
         </button>
         <button type="button" class="item" id="open-pump">
           <span class="lamp" id="lamp-pump">Not run</span>
@@ -558,7 +607,7 @@
         </button>
         <button type="button" class="item" id="open-bleed">
           <span class="lamp" id="lamp-bleed">Not run</span>
-          <span><b>Bleed</b><span class="desc">Power bleed and modulator bleed, guided.</span></span>
+          <span><b>Bleed</b><span class="desc">Power and modulator, guided.</span></span>
         </button>
       </div>
     </div>
@@ -566,7 +615,7 @@
       <button type="button" class="btn veh unset" id="open-vehicle"><small>Your vehicle</small><span id="veh-name">Not set yet</span></button>
       <p class="note" id="running"></p>
       <button type="button" class="btn" id="stop" hidden>Stop it</button>
-      <span class="other">Other tools:</span>
+      <span class="other" id="other-tools">Other tools:</span>
       <button type="button" class="btn quiet" data-tool="d2">Dashboard</button>
       <button type="button" class="btn quiet" data-tool="openhood">openhood</button>
       <button type="button" class="btn quiet" id="open-net">Network and SSH</button>
@@ -579,11 +628,12 @@
       <button type="button" class="btn back">Back</button>
       <h1>Quick check</h1>
       <div class="head-btns">
+        <button type="button" class="btn" data-more="quick">More</button>
         <button type="button" class="btn" id="qc-report" hidden>Report</button>
         <button type="button" class="btn primary" id="qc-run">Run it</button>
       </div>
     </div>
-    <ul class="pre"><li>Ignition on</li><li>Engine off or idling</li><li>Read-only, about two minutes</li></ul>
+    <ul class="pre" id="qc-pre"><li>Ignition on</li><li>Engine off or idling</li><li>About two minutes</li></ul>
     <div class="qc" id="qc-list"></div>
   </section>
 
@@ -591,7 +641,7 @@
     <div class="panel-head">
       <button type="button" class="btn back">Back</button>
       <h1>Output tests</h1>
-      <button type="button" class="btn primary" id="ot-conn">Connect</button>
+      <div class="head-btns"><button type="button" class="btn" data-more="outputs">More</button><button type="button" class="btn primary" id="ot-conn">Connect</button></div>
     </div>
     <ul class="pre"><li>Ignition on</li><li>Engine off</li><li>Vehicle parked</li></ul>
     <div class="bench">
@@ -614,19 +664,18 @@
     <div class="panel-head">
       <button type="button" class="btn back">Back</button>
       <h1>ABS bleed</h1>
-      <button type="button" class="btn primary" id="bl-conn">Connect</button>
+      <div class="head-btns"><button type="button" class="btn" data-more="bleed">More</button><button type="button" class="btn primary" id="bl-conn">Connect</button></div>
     </div>
     <ul class="pre"><li>Ignition on, engine off</li><li>Wheels still</li><li>Reservoir full</li></ul>
     <div class="bench">
       <div class="bench-side">
         <div class="bench-card steps">
           <ol>
-            <li>Bleed the brakes by hand first, the usual way, and top up the reservoir. Never let it run dry.</li>
-            <li><b>Power bleed</b> each caliper in turn: open its nipple with a tube into a bottle, press Power bleed, and close the nipple when the pump stops. Top up between wheels.</li>
-            <li><b>Modulator bleed</b> once, to flush the valves inside the modulator.</li>
-            <li>Bleed by hand again to finish. Check the pedal is firm before you drive.</li>
+            <li>Bleed by hand first. Never let the reservoir run dry.</li>
+            <li><b>Power bleed</b> each caliper: open its nipple into a bottle, press Power bleed, close it when the pump stops. Top up between wheels.</li>
+            <li><b>Modulator bleed</b> once.</li>
+            <li>Bleed by hand again. Check the pedal is firm before you drive.</li>
           </ol>
-          <p class="fine">If the workshop manual says otherwise, follow the manual.</p>
         </div>
       </div>
       <div class="bench-main">
@@ -637,12 +686,12 @@
         <div class="bl-acts">
           <div class="bench-card">
             <h3>Power bleed</h3>
-            <p class="note" id="bl-power-note">Runs the pump for up to 10 seconds. Stop ends it sooner.</p>
+            <p class="note" id="bl-power-note">Runs the pump for up to 10 seconds.</p>
             <div class="fc-actions" id="bl-power"></div>
           </div>
           <div class="bench-card">
             <h3>Modulator bleed</h3>
-            <p class="note" id="bl-mod-note">Four valve steps, 2.3 seconds apart, about 7 seconds.</p>
+            <p class="note" id="bl-mod-note">Four valve steps, about 7 seconds.</p>
             <div class="fc-actions" id="bl-mod"></div>
           </div>
         </div>
@@ -664,6 +713,7 @@
       <button type="button" class="btn" id="g-faults" hidden></button>
       <button type="button" class="btn" id="g-retry" hidden>Try again</button>
       <button type="button" class="btn" id="g-values">All values</button>
+      <button type="button" class="btn" id="g-more" data-more="gauges" hidden>More</button>
     </div>
     <div class="g-page" id="g-drive">
     <svg class="tach" id="tach" viewBox="0 0 400 400" role="img" aria-label="Rev counter"></svg>
@@ -701,14 +751,14 @@
         </section>
       </div>
       <div class="ec-tiles">
-        <div class="g-tile" id="e-idle"><span class="k">Idle speed error</span><span class="v">-</span><span class="u">rpm</span><small class="s">Near 0 at a warm idle</small></div>
-        <div class="g-tile wide2" id="e-fuelcool"><span class="k">Fuel temp against coolant</span><span class="v">-</span><small class="s"></small></div>
+        <div class="g-tile" id="e-idle"><span class="k">Idle speed error</span><span class="v">-</span><span class="u">rpm</span><small class="s">Near 0, warm</small></div>
+        <div class="g-tile wide2" id="e-fuelcool"><span class="k">Fuel and coolant temp</span><span class="v">-</span><small class="s"></small></div>
         <div class="g-tile wide2" id="e-peaks"><button type="button" class="linkbtn" id="peak-reset">Reset</button><span class="k">Peaks</span><span class="v">-</span><small class="s"></small></div>
         <div class="g-tile" id="e-maf"><span class="k">Air mass</span><span class="v">-</span><span class="u">kg/h</span><small class="s"></small></div>
-        <div class="g-tile" id="e-fuel"><span class="k">Fuel injected</span><span class="v">-</span><span class="u">mg</span><small class="s">Per stroke, per cylinder</small></div>
+        <div class="g-tile" id="e-fuel"><span class="k">Fuel injected</span><span class="v">-</span><span class="u">mg</span><small class="s">Per stroke</small></div>
         <div class="g-tile" id="e-map"><span class="k">Manifold pressure</span><span class="v">-</span><span class="u">kPa</span><small class="s"></small></div>
-        <div class="g-tile" id="e-wg"><span class="k">Wastegate control</span><span class="v">-</span><span class="u">%</span><small class="s">Unconfirmed: check it on a drive</small></div>
-        <div class="g-tile" id="e-dropped"><span class="k">Glitches ignored</span><span class="v">0</span><small class="s">Impossible readings from the cable</small></div>
+        <div class="g-tile" id="e-wg"><span class="k">Wastegate control</span><span class="v">-</span><span class="u">%</span><small class="s">Unconfirmed</small></div>
+        <div class="g-tile" id="e-dropped"><span class="k">Glitches ignored</span><span class="v">0</span><small class="s">From the cable</small></div>
       </div>
     </div>
   </section>
@@ -729,7 +779,7 @@
     <div class="panel-head">
       <button type="button" class="btn back">Back</button>
       <h1>Brake switch test</h1>
-      <button type="button" class="btn" id="bt-reset">Start again</button>
+      <div class="head-btns"><button type="button" class="btn" data-more="brake">More</button><button type="button" class="btn" id="bt-reset">Start again</button></div>
     </div>
     <ul class="pre"><li>Ignition on, engine off</li><li>Cable in</li><li>Keep the pedal still while it reads</li></ul>
     <ol class="steps" id="bt-steps"></ol>
@@ -740,11 +790,10 @@
     <div class="panel-head">
       <button type="button" class="btn back">Back</button>
       <h1>ABS check</h1>
-      <button type="button" class="btn primary" id="abs-run">Run check</button>
+      <div class="head-btns"><button type="button" class="btn" data-more="abs">More</button><button type="button" class="btn primary" id="abs-run">Run check</button></div>
     </div>
-    <ul class="pre"><li>Not driven since the key went on</li><li>Ignition on, engine off</li><li>Up to two minutes</li></ul>
+    <ul class="pre"><li>Not driven since key on</li><li>Ignition on, engine off</li><li>Up to two minutes</li></ul>
     <div class="abs-actions" id="abs-actions">
-      <p class="note">The check only reads. Clearing codes and running the pump ask first.</p>
       <button type="button" class="btn" id="abs-live-btn">Live view</button>
       <button type="button" class="btn" id="abs-clear-btn">Clear codes</button>
       <button type="button" class="btn danger" id="abs-pump-btn">Run pump</button>
@@ -757,7 +806,7 @@
     <div class="panel-head">
       <button type="button" class="btn" id="abstool-back">Back</button>
       <h1 id="abstool-title">ABS</h1>
-      <button type="button" class="btn primary" id="abstool-go">Start</button>
+      <div class="head-btns"><button type="button" class="btn" id="abstool-more">More</button><button type="button" class="btn primary" id="abstool-go">Start</button></div>
     </div>
     <div id="abstool-body"></div>
     <details id="abstool-raw-wrap" hidden><summary>Raw bytes</summary><pre id="abstool-raw"></pre></details>
@@ -767,7 +816,7 @@
     <div class="panel-head">
       <button type="button" class="btn" id="abslive-back">Back</button>
       <h1>ABS live</h1>
-      <button type="button" class="btn primary" id="abslive-go">Stop</button>
+      <div class="head-btns"><button type="button" class="btn" data-more="abslive">More</button><button type="button" class="btn primary" id="abslive-go">Stop</button></div>
     </div>
     <p class="note" id="abslive-status">Waking the ABS unit…</p>
     <div class="live">
@@ -783,10 +832,9 @@
     <div class="panel-head">
       <button type="button" class="btn back">Back</button>
       <h1>ECU info</h1>
-      <button type="button" class="btn primary" id="ecu-run">Read</button>
+      <div class="head-btns"><button type="button" class="btn" data-more="ecu">More</button><button type="button" class="btn primary" id="ecu-run">Read</button></div>
     </div>
     <ul class="pre"><li>Ignition on, engine off</li><li>Cable in</li><li>Up to 30 seconds</li></ul>
-    <p class="note">Read-only. It reads once when you press Read and keeps the answer, so it adds nothing to the gauges' traffic.</p>
     <div class="verdict" id="ecu-out" hidden></div>
     <details id="ecu-raw-wrap" hidden><summary>Raw bytes</summary><pre id="ecu-raw"></pre></details>
   </section>
@@ -796,11 +844,12 @@
       <button type="button" class="btn back">Back</button>
       <h1>Fault codes</h1>
       <div class="head-btns">
+        <button type="button" class="btn" data-more="faults">More</button>
         <button type="button" class="btn" id="fc-report" hidden>Report</button>
         <button type="button" class="btn primary" id="fc-both">Read both</button>
       </div>
     </div>
-    <ul class="pre"><li>Ignition on</li><li>Cable in</li><li>Engine about 30 s, ABS up to two minutes</li></ul>
+    <ul class="pre" id="fc-pre"><li>Ignition on</li><li>Cable in</li><li>Engine about 30 s, ABS up to two minutes</li></ul>
     <div class="fc-grid">
       <div class="card fc" id="fc-engine">
         <div class="fc-head"><h2>Engine ECU</h2><span class="lamp sm" id="fc-engine-lamp">Not read</span></div>
@@ -835,7 +884,7 @@
       <div class="card hist-view">
         <div class="hist-frame">
           <iframe id="hist-frame" title="Fault report" hidden></iframe>
-          <p class="note" id="hist-empty">Every engine and ABS read and clear is saved here by itself, and so are the output tests and the ABS pump run. Jobs within 15 minutes of each other go in one report.</p>
+          <p class="note" id="hist-empty">Nothing yet. Every check, clear and test is saved here by itself.</p>
         </div>
         <div class="hist-acts" id="hist-acts"></div>
         <p class="note hist-msg" id="hist-msg" role="status"></p>
@@ -847,9 +896,8 @@
     <div class="panel-head">
       <button type="button" class="btn back">Back</button>
       <h1>Lost connections</h1>
-      <span></span>
+      <button type="button" class="btn" data-more="drops">More</button>
     </div>
-    <p class="note">When a working connection drops, the Pi checks its own power and the USB cable. Nothing extra is sent to the vehicle.</p>
     <div class="st-list" id="drop-list"></div>
   </section>
 
@@ -872,23 +920,21 @@
     </div>
     <div class="veh-rows">
       <div class="veh-row">
-        <div><h2>Model</h2><p>Both have the same engine ECU and ABS unit. The hints and reports follow it.</p></div>
+        <div><h2>Model</h2><p>The hints and reports follow it.</p></div>
         <div class="seg veh-seg" role="group" aria-label="Model">
           <button type="button" data-model="defender" aria-pressed="false">Defender Td5</button>
           <button type="button" data-model="discovery2" aria-pressed="false">Discovery 2 Td5</button>
         </div>
       </div>
       <div class="veh-row">
-        <div><h2>Air con</h2><p>With no air con fitted, the engine ECU always reports the air con fan and clutch drives as
-          faults. Choose Not fitted and those show in grey and don't count.</p></div>
+        <div><h2>Air con</h2><p>With none fitted, its faults are normal and don't count.</p></div>
         <div class="seg veh-seg" role="group" aria-label="Air con">
           <button type="button" data-aircon="true" aria-pressed="false">Fitted</button>
           <button type="button" data-aircon="false" aria-pressed="false">Not fitted</button>
         </div>
       </div>
       <div class="veh-row">
-        <div><h2>Rev counter</h2><p>Some Defenders have none. Choose Not fitted and Output tests leaves out the
-          rev counter sweep.</p></div>
+        <div><h2>Rev counter</h2><p>Some Defenders have none. Not fitted leaves it out of Output tests.</p></div>
         <div class="seg veh-seg" role="group" aria-label="Rev counter">
           <button type="button" data-revcounter="true" aria-pressed="false">Fitted</button>
           <button type="button" data-revcounter="false" aria-pressed="false">Not fitted</button>
@@ -900,8 +946,7 @@
           <button type="button" class="btn" id="veh-reg-btn">Change</button></div>
       </div>
     </div>
-    <p class="note">These change the hints, the wording, which faults count and which tests show, never what's sent
-      to the engine ECU or the ABS unit.</p>
+    <p class="note">None of this changes what's sent to the vehicle.</p>
     <p class="note" id="veh-msg" role="status"></p>
   </section>
 
@@ -909,7 +954,7 @@
     <div class="panel-head">
       <button type="button" class="btn back">Back</button>
       <h1>Update</h1>
-      <span></span>
+      <button type="button" class="btn" data-more="updates">More</button>
     </div>
     <ul class="pre"><li>Home Wi-Fi, not the hotspot</li><li>Nothing using the cable</li><li>The launcher restarts by itself</li></ul>
     <div class="fc-grid">
@@ -926,7 +971,7 @@
         <div class="fc-head"><h2>discovery2-diag and openhood</h2></div>
         <div class="fc-body">
           <p class="lead">Moves both to their latest versions.</p>
-          <p class="fine">They aren't pinned, and the launcher's helpers use discovery2-diag's insides: run the tests against a new version on the Mac first (INSTALL.md).</p>
+          <p>The newest ones haven't been tested with this launcher, and there's no roll back. Leave them alone unless you need something new in them.</p>
         </div>
         <div class="fc-actions"><button type="button" class="btn" id="update-tools">Update tools</button></div>
       </div>
@@ -954,6 +999,13 @@
     </div>
   </div>
 </div>
+<div class="keypad" id="sheet" hidden>
+  <div class="kp-box sheet-box" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="kp-head"><b id="sheet-title"></b><button type="button" class="btn" id="sheet-close">Close</button></div>
+    <div class="sheet-body" id="sheet-body"></div>
+    <div class="kp-foot" id="sheet-foot" hidden></div>
+  </div>
+</div>
 <div class="keypad" id="rec-pick" hidden>
   <div class="kp-box rec-box" role="dialog" aria-modal="true" aria-labelledby="rp-title">
     <div class="kp-head"><b id="rp-title">What to record</b></div>
@@ -965,12 +1017,10 @@
       <button type="button" class="rec-opt diag" id="rp-diag">
         <span class="tag">For testing</span>
         <b>Diagnostic data</b>
-        <span>The drive log, plus every message to and from the engine ECU in a second file. It's for
-          working out new values and testing the launcher, not for everyday use. A few MB an hour.</span>
+        <span>The drive log, plus every message to and from the engine ECU. For working out new values, not everyday use.</span>
       </button>
     </div>
-    <p class="note">Both only keep what openhood already reads, so nothing extra is sent to the engine ECU.
-      While it records, press Mark to note what the vehicle is doing.</p>
+    <p class="note">Nothing extra is sent to the engine ECU. Press Mark while it records to note what the vehicle is doing.</p>
     <div class="kp-foot"><button type="button" class="btn" id="rp-cancel">Cancel</button></div>
   </div>
 </div>
@@ -978,8 +1028,7 @@
 <div class="keypad" id="mark-pick" hidden>
   <div class="kp-box" role="dialog" aria-modal="true" aria-labelledby="mp-title">
     <div class="kp-head"><b id="mp-title">Mark this moment</b></div>
-    <p class="note">The mark goes into the recording with the time, so the data can be matched to what the vehicle
-      was doing. Best pressed by a passenger.</p>
+    <p class="note">It goes into the recording with the time. Best pressed by a passenger.</p>
     <div class="mark-keys" id="mp-keys"></div>
     <p class="note" id="mp-last"></p>
     <div class="kp-foot"><button type="button" class="btn" id="mp-cancel">Cancel</button></div>
@@ -1030,6 +1079,7 @@ function show(which) {
   }
   // Leaving the live view ends its session with the ABS unit (the Pi also stops it after 15 s unseen).
   if (which !== "abslive" && liveOn) { liveOn = false; api("/api/abstools/stop", "POST").catch(() => {}); }
+  closeSheet();
   view.hidden = which !== "view";
   // The switcher shows where you are: Gauges, a tool while its screen is open, or Home for the rest.
   const nav = which === "view" ? null : which === "gauges" ? "#gauges-nav" : "#home";
@@ -1055,10 +1105,38 @@ function message(title, text, log, back) {
 function stopPolling() { if (poll) { clearInterval(poll); poll = null; } }
 function clearView() { view.removeAttribute("src"); delete view.dataset.src; }
 function esc(t) { const d = document.createElement("div"); d.textContent = t; return d.innerHTML; }
-function setLamp(el, [cls, text], extra = "") {
-  el.className = "lamp" + (extra ? " " + extra : "") + (cls ? " " + cls : "");
-  el.textContent = text;
+const attr = (t) => esc(t).replace(/"/g, "&quot;");
+// A lamp can carry a third thing: when it's from, if that's before the launcher last started.
+function setLamp(el, [cls, text, from], extra = "") {
+  el.className = "lamp" + (extra ? " " + extra : "") + (cls ? " " + cls : "") + (from ? " was" : "");
+  put(el, esc(text) + (from ? `<small>${esc(shortWhen(from))}</small>` : ""));
 }
+
+/* ---- what the screens showed before the launcher last started, from History ---- */
+let recalled = {};                       // {last: {engine, abs, pump, outputs, brake, bleed}, seen: {engine, abs}}
+async function recall() {
+  try { recalled = await api("/api/history"); } catch (e) {}
+  return recalled;
+}
+const lastOne = (k) => (recalled.last && recalled.last[k]) || null;
+// "14:05" today, "29 Dec" before that. A question mark if the Pi's clock wasn't set at the time.
+function shortWhen({ at, clock_ok: ok }) {
+  const d = new Date(at * 1000), today = d.toDateString() === new Date().toDateString();
+  const old = Date.now() - d > 330 * 86400e3;
+  return (today ? d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(old ? { year: "2-digit" } : {}) })) + (ok ? "" : " ?");
+}
+const idle = (st) => !st || !(st.running || st.result || st.error);
+// A fault read or clear that hasn't been done since the launcher started shows the last saved one, dated.
+function orLast(st, l, mode) {
+  if (!idle(st) || !l || (mode && l.mode !== mode)) return st;
+  return { ...st, running: false, error: null, mode: l.mode, result: l.result, saved: l.id,
+           changes: l.changes && anyChanges(l.changes) ? l.changes : null,
+           from: { at: l.at, clock_ok: l.clock_ok } };
+}
+const fromNote = (st, press) => (st && st.from
+  ? `<p class="was-note">From ${esc(fmtWhen(st.from.at))}${st.from.clock_ok ? "" : " (time not confirmed)"}. ${press} to see what's there now.</p>` : "");
+const dated = (st, lamp) => (st && st.from ? [lamp[0], lamp[1], st.from] : lamp);
 
 async function api(path, method = "GET", data) {
   const headers = method === "POST" ? { "X-Launcher": "1" } : {};
@@ -1138,23 +1216,31 @@ async function goHome() {
   show("chooser");
   const [st, bt, abs, ecu, eng, tools, ob, bb] = await Promise.all(["/api/status", "/api/braketest", "/api/abscheck",
     "/api/ecuinfo", "/api/enginefaults", "/api/abstools", "/api/bench/engine", "/api/bench/abs"]
-    .map((p) => api(p).catch(() => null)));
+    .map((p) => api(p).catch(() => null)).concat(recall()));
   const running = st && st.tool && st.state !== "exited" ? st.tool : null;
   $("#running").textContent = !running ? ""
-    : running === "openhood" && !ohPage ? "openhood is running for Gauges." : `${NAMES[running]} is running.`;
+    : running === "openhood" && !ohPage ? "Gauges are running" : `${NAMES[running]} is running`;
   $("#stop").hidden = !running;
+  $("#other-tools").hidden = !!running;            // room for what's running
   toolTabs(running);
-  setLamp($("#lamp-brake"), brakeLamp(bt));
-  setLamp($("#lamp-abs"), absLamp(abs));
+  const engine = orLast(eng, lastOne("engine")), [src, brakes] = absNow(abs, tools);
+  setLamp($("#lamp-brake"), orDated(brakeLamp(bt), "brake", (l) => [l.status, VERDICT_WORD[l.status] || "Done"]));
+  setLamp($("#lamp-abs"), absLampOf(src, brakes, "Not run"));
   setLamp($("#lamp-ecu"), ecuLamp(ecu));
-  setLamp($("#lamp-faults"), faultsLamp(eng, abs, tools));
-  setLamp($("#lamp-quick"), quickLamp(eng, abs), "sm");
-  setLamp($("#lamp-outputs"), benchHomeLamp(ob));
-  setLamp($("#lamp-bleed"), benchHomeLamp(bb));
-  setLamp($("#lamp-pump"), pumpLamp(tools));
-  const hl = await api("/api/history").catch(() => null);
-  const n = hl ? hl.reports.length : 0;
+  setLamp($("#lamp-faults"), faultsLamp(engine, src, brakes));
+  setLamp($("#lamp-quick"), quickLamp(engine, src, brakes), "sm");
+  const outs = benchHomeLamp(ob), said = (l) => l.failed ? ["check", `${l.failed} didn't work`]
+    : l.worked ? ["pass", `${l.worked} worked`] : ["", "Done"];
+  setLamp($("#lamp-outputs"), outs[1] === "Done" && lastOne("outputs") ? said(lastOne("outputs")) : orDated(outs, "outputs", said));
+  setLamp($("#lamp-bleed"), orDated(benchHomeLamp(bb), "bleed", () => ["", "Done"]));
+  setLamp($("#lamp-pump"), orDated(pumpLamp(tools), "pump", (l) => pumpLamp({ mode: "pump", result: l.result })));
+  const n = (recalled.reports || []).length;
   setLamp($("#lamp-history"), ["", n ? `${n} saved` : "None yet"]);
+}
+// Not done since the launcher started: the last time it was, with the date.
+function orDated(lamp, key, words) {
+  const l = lastOne(key);
+  return lamp[1] === "Not run" && l ? [...words(l), l] : lamp;
 }
 
 /* ---- status lamps ---- */
@@ -1166,7 +1252,7 @@ function chip(id, text, cls) {
   el.querySelector("span").textContent = text;
 }
 
-function renderHealth(h) {
+function renderHealth(h, asked = Date.now()) {
   if (runId && h.run && h.run !== runId) return location.reload();
   runId = runId || h.run;
   lastHealth = h;
@@ -1186,14 +1272,33 @@ function renderHealth(h) {
   else chip("#chip-net", "Offline", "");
   const t = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
   chip("#chip-clock", h.clock_synced === false ? `${t} ?` : t);
+  if (asked > nightTapped) setNight(h.night === true);    // not an answer from before the tap
   const b = $("#bright");
   b.hidden = h.brightness === null;
   if (h.brightness !== null) $("#bright-val").textContent = `${h.brightness}%`;
   if (!$("#network").hidden) renderNetwork();
 }
 
+// Kept on the Pi, which also puts it in the page as it's served, so there's no white flash.
+let nightTapped = 0;
+const isNight = () => document.documentElement.dataset.theme === "night";
+function setNight(on) {
+  $("#night").setAttribute("aria-pressed", String(on));
+  if (on === isNight()) return;
+  if (on) document.documentElement.dataset.theme = "night"; else delete document.documentElement.dataset.theme;
+  if (!$("#history").hidden) renderReport();       // the report has a dark page too
+}
+$("#night").addEventListener("click", async () => {
+  const on = !isNight();
+  setNight(on);
+  nightTapped = Infinity;
+  try { await api("/api/night", "POST", { on }); nightTapped = Date.now(); }
+  catch (e) { nightTapped = 0; setNight(!on); message("Couldn't change night mode", e.message); }
+});
+
 async function refreshHealth() {
-  try { renderHealth(await api("/api/health")); } catch (e) {}
+  const asked = Date.now();
+  try { renderHealth(await api("/api/health"), asked); } catch (e) {}
 }
 
 /* ---- network ---- */
@@ -1352,9 +1457,7 @@ function renderBrake(state, readingStep) {
   if (appearing) requestAnimationFrame(() => box.scrollIntoView({ block: "end",
     behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
   if (v) {
-    box.innerHTML = `<span class="lamp ${v.status}">${VERDICT_WORD[v.status]}</span><div class="body"><ul></ul>` +
-      '<p class="fine">This reads the switch through the engine ECU, so it shows the switch and its wiring to the ' +
-      "engine ECU work. It can't see what the ABS unit sees: for that, use the ABS check.</p></div>";
+    box.innerHTML = `<span class="lamp ${v.status}">${VERDICT_WORD[v.status]}</span><div class="body"><ul></ul></div>`;
     const ul = box.querySelector("ul");
     v.reasons.forEach((t) => { const li = document.createElement("li"); li.textContent = t; ul.appendChild(li); });
   }
@@ -1382,13 +1485,240 @@ async function btRead(step) {
   }
 }
 
+/* ---- the sheet: a fault's details, and the long explanations behind each More button ---- */
+function openSheet(title, body, foot) {
+  $("#sheet-title").textContent = title;
+  $("#sheet-body").innerHTML = body;
+  $("#sheet-body").scrollTop = 0;
+  $("#sheet-foot").innerHTML = foot || "";
+  $("#sheet-foot").hidden = !foot;
+  $("#sheet").hidden = false;
+}
+function closeSheet() { $("#sheet").hidden = true; }
+
+const MORE = {
+  quick: ["Quick check", "<p>It reads the engine ECU's fault codes, the battery voltage and the coolant temperature, then the ABS unit's " +
+    "fault codes. It only reads.</p><p>The ABS unit can take a minute or more to wake. If it doesn't answer, turn the key off, then on, " +
+    "and run it again before driving.</p><p>Battery: about 12.4 V or more is charged with the engine off. With it running, 13.2 to 14.8 V " +
+    "means the alternator is charging.</p>"],
+  faults: ["Fault codes", "<p><b>Current</b> faults are there now. <b>Stored</b> ones were logged earlier. Tap one for what it means, what " +
+    "to check, and when it's been seen.</p><p>Clearing wipes the memory. It can't fix anything: a fault that's still there comes back, some " +
+    "only once you drive.</p><p>The numbers are in Nanocom's format, so you can search forums for them. An engine fault has one number when " +
+    "it's current and another when it's stored.</p><p>Some bits have no name, as nobody has worked them out. They're only listed in the report. Nanocom shows them as invalid codes.</p>" +
+    "<p>The ABS unit stops answering once the vehicle has moved. Turn the key off, then on, and read it before driving.</p>" +
+    "<p>The engine clear is the one discovery2-diag's Dashboard sends. Both clears have worked on a 1999 Defender.</p>"],
+  abs: ["ABS check", "<p>The check only reads. Clear codes and Run pump ask first.</p><p>The ABS unit stops answering once the vehicle has " +
+    "moved, so run it after turning the key off and on, before driving. It gets three tries, which take about a minute and a half.</p>" +
+    "<p>Codes are in Nanocom's format, so you can search forums for them. The names come from the Wabco list for the Discovery 2, which " +
+    "matches the codes Defender owners report.</p><p>Turn the key off and on again before driving.</p>"],
+  abslive: ["ABS live", "<p>It reads the ABS unit about every 1.5 seconds, and only reads.</p><p><b>Wiggle test:</b> move a plug or a wire and " +
+    "watch for a fault that comes or goes.</p><p><b>Wheel sensors:</b> 2.0 to 2.4 V at rest is normal. Turn each wheel by hand and check it " +
+    "gets marked. Front and rear are confirmed on a Defender; left and right come from a Discovery 2.</p><p><b>Switches:</b> a bit that changes " +
+    "when you press the brake pedal is probably the shuttle valve switch.</p>"],
+  brake: ["Brake switch test", "<p>It reads the brake switch through the engine ECU, so it shows the switch and its wiring to the engine ECU " +
+    "work.</p><p>It can't see what the ABS unit sees. For that, use the ABS check.</p>"],
+  outputs: ["Output tests", "<p>Each test switches one real thing on, once, for a few seconds. It's only sent if the engine ECU reads the engine " +
+    "as stopped, and nothing changes in the ECU's memory.</p><p>The ECU accepting a test doesn't mean anything moved, so it asks what you heard " +
+    "or saw. Your answer goes in the History report.</p><p>The commands were captured from the factory tool on a Discovery 2 Td5. The injector " +
+    "clicks, glow plugs, warning lamp and temp gauge work on a 1999 Defender too. The fuel pump and rev counter haven't been tried on one yet. " +
+    "If the ECU refuses one, nothing happens.</p>"],
+  bleed: ["ABS bleed", "<p>Each bleed only runs with all four wheels reading still. The power bleed runs the pump for up to 10 seconds, and Stop " +
+    "ends it sooner. The modulator bleed flushes the valves inside the modulator: four steps, 2.3 seconds apart.</p><p>The commands were captured " +
+    "from the factory tool on a Discovery 2's Wabco unit. A Defender's is the same family, but they aren't confirmed on one yet. If the unit " +
+    "refuses one, nothing happens.</p><p>If the workshop manual says otherwise, follow the manual.</p>"],
+  drops: ["Lost connections", "<p>When a working connection drops, the Pi checks its own power and the USB cable, and notes what it found. " +
+    "Nothing extra is sent to the vehicle.</p><p>The last 200 are kept. They're cleared with the tool logs, under Storage.</p>"],
+  updates: ["Update", "<p>The launcher updates itself from GitHub. A new version is tried out on the Pi first, and the old one is kept, so Roll " +
+    "back can put it back.</p><p>discovery2-diag and openhood are other people's tools that this launcher uses to talk to the vehicle. Update tools " +
+    "moves both to their newest versions. INSTALL.md says how to test them first.</p>"],
+  gauges: ["Engine check", "<p><b>Injector balance:</b> how much more or less fuel each cylinder needs to keep the idle smooth. Read it warm and " +
+    "idling. Within 4 either way is normal. One that stays outside points at that injector or its wiring, and a weak battery can upset the " +
+    "figures too.</p><p><b>Pedal:</b> tracks 1 and 2 mirror each other and add up to about 5 V. Press the pedal slowly to the floor and back: they " +
+    "should move smoothly, with no jumps. Track 3 reads 0 on early (EU2) engine ECUs, and that's normal.</p><p><b>Fuel temp:</b> once warm, fuel " +
+    "runs about 10° below the coolant. Exactly 60° for a long time is the ECU's stand-in value when the sensor fails.</p><p><b>Unconfirmed:</b> the " +
+    "air mass sensor's voltage and the wastegate control are worked out from raw answers, and nobody has checked them on a drive yet.</p>"],
+};
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-more]");
+  if (b) openSheet(...(b.dataset.more === "ecu" ? ["ECU info", ecuMore(ecuSaved)] : MORE[b.dataset.more]));
+});
+$("#sheet-close").addEventListener("click", closeSheet);
+$("#sheet").addEventListener("click", (ev) => { if (ev.target.id === "sheet") closeSheet(); });
+
+/* What each fault means and what to check, cheapest first. Matched on the fault's name, as the names come
+   from discovery2-diag (engine) and the launcher's Wabco list (ABS). [pattern, meaning, checks, button] */
+const RUN_IT_AGAIN = "Clear the codes, use the vehicle, and read again. One that stays away was a one-off.";
+const OIL = "Oil in the engine ECU's red plug: it creeps along the injector wiring from the engine. Clean it out if there is any.";
+const PLUG = (what) => `${what}: unplug it, look for corrosion or bent pins, and plug it back in.`;
+// Things the engine ECU switches on: how its open load, over temp and short circuit faults read.
+const DRIVES = [
+  [/^fuel pump/, "fuel pump relay"], [/^glow ?plug relay/, "glow plug relay"], [/^glow ?plug lamp/, "glow plug lamp"],
+  [/^mil lamp/, "engine warning lamp"], [/^tacho/, "rev counter"], [/^temperature gauge/, "temperature gauge"],
+  [/^turbocharger wastegate/, "wastegate control valve"], [/^egr inlet throttle/, "EGR inlet throttle"],
+  [/^egr vacuum/, "EGR valve's vacuum control"], [/^air conditioning fan/, "air con fan"],
+  [/^air conditioning clutch/, "air con clutch"], [/^radiator fan/, "radiator fan"],
+  [/^active engine mounting/, "active engine mounting"], [/^cruise (control )?lamp/, "cruise control lamp"],
+  [/^fuel used output/, "fuel used output"], [/^gearbox\/abs/, "signal wire to the ABS unit or automatic gearbox"],
+];
+const HELP = {
+  engine: [
+    [/^fuel pump drive open load/, "The engine ECU sees an open circuit where the fuel pump relay's coil should be.", [
+      "Run the fuel pump test under Output tests, and listen at the tank. It shows if the ECU can switch the pump.",
+      "Swap the fuel pump relay with another of the same type.",
+      "The relay's socket and wiring, and any aftermarket immobiliser wired into it.",
+      "Current with the engine running? The pump may be getting its power another way."], "outputs"],
+    [/^air conditioning/, "The engine ECU can't see the air con's fan or clutch. With no air con fitted that's normal, and it always comes back.", [
+      "No air con? Set that under Your vehicle, and these stop counting.",
+      "Air con fitted: check its relays and their wiring."], "vehicle"],
+    [/^inj\. 6/, "The Td5 has five cylinders, so a fault on number 6 isn't a real injector.", [RUN_IT_AGAIN]],
+    [/^inj\. \d open circuit/, "The engine ECU sees a break in that injector's circuit.", [
+      "Its click test, under Output tests: does it click like the others?", OIL,
+      "The injector's plug and the wiring loom under the rocker cover.",
+      "Swap the injector with its neighbour. If the fault moves with it, it's the injector."], "outputs"],
+    [/^inj\. \d (partial short circuit|short circuit|peak charge)/, "That injector is drawing current in the wrong way: too much, too fast or too slowly.", [
+      OIL, "The injector's plug and the wiring loom under the rocker cover, for a bare or trapped wire.",
+      "Its click test, under Output tests: does it click like the others?",
+      "Swap the injector with its neighbour. If the fault moves with it, it's the injector."], "outputs"],
+    [/^topside switch/, "The switch inside the engine ECU that feeds all the injectors didn't do its job. It can stop the engine.", [
+      OIL, "The injector wiring, for a short to earth.", "If those are good, it's the engine ECU itself, often after it's got wet."]],
+    [/crank/, "The engine ECU got a crankshaft signal that didn't make sense. It can log one while starting or stalling, with nothing wrong.", [
+      RUN_IT_AGAIN, PLUG("The crankshaft sensor's plug, by the bellhousing"), "The sensor's wire, for damage near anything hot or moving.",
+      "The sensor itself: take it out and clean any metal off its tip."]],
+    [/^coolant temp/, "The coolant temperature sensor's signal is out of range.", [
+      "Compare the coolant temperature on Gauges with a cold engine: it should be close to the air's.",
+      PLUG("The coolant temperature sensor"), "The sensor."], "gauges"],
+    [/^fuel temp/, "The fuel temperature sensor's signal is out of range. The engine ECU uses 60° instead.", [
+      PLUG("The fuel temperature sensor"), "The sensor."], "gauges"],
+    [/^inlet air temp/, "The inlet air temperature signal is out of range. The sensor is part of the manifold pressure sensor.", [
+      PLUG("The manifold pressure sensor, on the inlet manifold"), "Oil on the sensor's tip: clean it.", "The sensor."], "gauges"],
+    [/^ambient air temp/, "The outside air temperature sensor's signal is out of range. Some vehicles don't have one, and then it's normal.", [
+      "Check the vehicle has one.", "Its plug and wiring."]],
+    [/^manifold pressure/, "The manifold pressure (boost) sensor's signal is out of range.", [
+      PLUG("The manifold pressure sensor, on the inlet manifold"), "Oil on the sensor's tip: clean it.",
+      "Manifold pressure on Engine check: with the engine off it should match the outside air."], "gauges"],
+    [/^ambient pressure/, "The outside air pressure sensor's signal is out of range.", [
+      PLUG("The sensor, on the air filter housing"), "The sensor."], "gauges"],
+    [/^air flow/, "The air mass sensor's signal is out of range.", [
+      PLUG("The air mass sensor, after the air filter"), "Leaks in the pipe between it and the turbo.",
+      "Drive with it unplugged. If the engine pulls better, the sensor has failed."], "gauges"],
+    [/^battery volt/, "The engine ECU saw the battery voltage too low or too high.", [
+      "Battery on Gauges with the engine running: 13.2 to 14.8 V is charging.", "The battery's terminals and earths.",
+      "The alternator, its belt and wiring."], "gauges"],
+    [/^reference voltage/, "The 5 V supply the engine ECU gives its sensors is out of range.", [
+      "Supply on Engine check, next to the pedal tracks: 4.9 to 5.1 V is right.",
+      "Unplug the sensors one at a time. If the supply comes back, that sensor or its wiring is shorted."], "gauges"],
+    [/driver? demand/, "The accelerator pedal's sensor gave readings that don't agree or are out of range.", [
+      "Press the pedal slowly on Engine check: tracks 1 and 2 should move smoothly and add up to about 5 V.",
+      PLUG("The pedal's sensor"), "The pedal's sensor."], "gauges"],
+    [/under ?boost/, "The turbo made less boost than the engine ECU asked for.", [
+      "Splits or loose clips on the turbo and intercooler hoses.", "The small hoses to the wastegate and its control valve.",
+      "The wastegate's rod: does it move freely, and shut?", PLUG("The manifold pressure sensor")], "gauges"],
+    [/over ?boost/, "The turbo made more boost than the engine ECU allows, and it cuts the fuel when that happens.", [
+      "The small hoses to the wastegate: split, off or kinked.", "The wastegate's rod: is it stuck, or set wrong?",
+      "The wastegate control valve and its plug.", "A tuning box or a remap."], "gauges"],
+    [/^egr valve/, "The EGR valve didn't move as asked. If it's been removed or blanked off, that's normal.", [
+      "The vacuum pipes to it.", "The valve, for soot."]],
+    [/\bcan\b/, "A fault on the link between the engine ECU and an automatic gearbox. With a manual gearbox nothing is connected to it.", [
+      "Manual gearbox: ignore it unless the engine runs badly.", "Automatic: the gearbox ECU's plug and wiring."]],
+    [/auto gear ?box/, "The engine ECU got word of a problem from the automatic gearbox.", ["Read the gearbox ECU with a tool that covers it."]],
+    [/^road speed/, "The engine ECU isn't getting the road speed.", [
+      "Speed on Gauges while driving, and the speedometer.",
+      "Defender: the speed sensor on the transfer box and its plug. Discovery 2: the signal comes from the ABS unit, so read its faults."], "gauges"],
+    [/cruise/, "A cruise control fault. With no cruise control fitted, ignore it.", ["The cruise buttons and their wiring."]],
+    [/^injector trim/, "The injector codes stored in the engine ECU can't be read.", ["They need writing again with a Nanocom or similar. This launcher doesn't write them."]],
+  ],
+  abs: [
+    [/^pump failure/, "The ABS pump didn't do what the unit asked. It's the pump for the ABS and traction control, not the normal brakes.", [
+      "Run pump, and listen. Silence points to the pump's fuse or relay, so check those first.",
+      "If you hear it: the pump's plug and earth, and the voltage at the pump while it runs. Well below the battery's points to the wiring.",
+      "If those are good, the motor is sticking. It's part of the modulator."], "pump"],
+    [/^shuttle valve/, "The switch in the modulator that tells the ABS unit you're braking. It's a common fault.", [
+      PLUG("The switch's plug, on the modulator"),
+      "The switch: it's sold on its own (Wabco SWO500030, the same for a Defender and a Discovery 2).",
+      "The ABS unit's earth."], "live"],
+    [/wheel sensor/, "The ABS unit isn't getting a good signal from that wheel's sensor.", [
+      "Live view: it should read 2.0 to 2.4 V at rest. Turn the wheel and check it gets marked.",
+      PLUG("The sensor's plug"), "Push the sensor right back into the hub: a small gap is enough to lose the signal.",
+      "The wire, where it moves with the steering or suspension.", "Play in the wheel bearing."], "live"],
+    [/^engine PWM|^sticking throttle/, "The ABS unit gets the throttle position from the engine ECU over one wire, and the signal is wrong.", [
+      "The engine ECU's faults: a pedal fault there shows here too.", "The wire between the engine ECU and the ABS unit."], "faults"],
+    [/^ECU earth/, "The ABS unit's earth isn't good.", ["The ABS unit's earth: clean it and tighten it.", PLUG("The ABS unit")]],
+    [/^no battery supply/, "The ABS unit lost its battery supply.", ["The ABS fuses.", "The battery's voltage and terminals.", PLUG("The ABS unit")]],
+    [/^pump relay|^brake light relay/, "The ABS unit found a fault in that relay's circuit.", [
+      "Swap the relay with another of the same type.", "The relay's socket and wiring.", PLUG("The ABS unit")]],
+    [/ valve - /, "One of the valves inside the modulator, or its wiring.", [
+      PLUG("The modulator"), PLUG("The ABS unit"), "More than one valve at once? Suspect the plug they share, or an earth.",
+      "The modulator."]],
+    [/internal/, "A fault inside the ABS unit.", ["The ABS unit's earth and supply, as low voltage can cause it.", "The ABS unit."]],
+    [/^gear information/, "The gear signal the ABS unit gets doesn't make sense.", ["The wiring to it."]],
+  ],
+};
+function faultHelp(unit, text) {
+  const hit = HELP[unit].find(([re]) => re.test(text));
+  if (hit) return { means: hit[1], checks: hit[2], go: hit[3] };
+  const drive = unit === "engine" && DRIVES.find(([re]) => re.test(text));
+  if (!drive) return null;
+  const what = drive[1], open = /open load/.test(text), more = /over temp|short circuit/.test(text);
+  const tests = /^glow ?plug relay|^mil lamp|^tacho|^temperature gauge/.test(text);
+  return {
+    means: open ? `The engine ECU sees nothing connected to its output for the ${what}. If the vehicle doesn't have one, that's normal.`
+      : more ? `The engine ECU's output for the ${what} is drawing too much current, which points to a short.`
+      : `The engine ECU checked its output for the ${what} and got the wrong answer back.`,
+    checks: [...(tests ? ["Run its test under Output tests."] : []),
+      `The ${what}${/relay|wire/.test(what) ? "" : " and its plug"}.`, `The wire between it and the engine ECU.`],
+    go: tests ? "outputs" : null };
+}
+const FAULT_GO = {
+  outputs: ["Output tests", () => openBench("engine")], gauges: ["Gauges", () => openGauges()],
+  vehicle: ["Your vehicle", () => openVehicle()], pump: ["Run pump", () => openAbsJob("pump")],
+  live: ["Live view", () => openAbsLive()], faults: ["Fault codes", () => openFaults()],
+};
+// The names as a person would write them. The Pi goes by the names as they came, so this is only for show.
+function tidy(text) {
+  const t = String(text || "").replace(/\b(egr|can|mil|abs)\b/g, (w) => w.toUpperCase()).replace(/^inj\. /, "injector ")
+    .replace(/\btemp\./g, "temperature").replace(/^glowplug/, "glow plug").replace(/ - /g, ", ");
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+function faultButton(unit, f, tag) {
+  return `<button type="button" class="fault" data-fault="${unit}" data-key="${attr(f.code || f.text)}" data-name="${attr(f.text)}" ` +
+    `data-tag="${attr(tag || "")}">${tag ? `<span class="code">${esc(tag)}</span>` : ""}<span>${esc(tidy(f.text))}</span></button>`;
+}
+// Every date it's been seen, from History: one line a report, and a tap opens it.
+function seenHtml(unit, key, asked) {
+  const all = recalled.seen && recalled.seen[unit], s = all && all.faults[key];
+  if (!s) return asked ? "<p>Not in any saved report yet.</p>" : "<p>Looking…</p>";
+  const more = s.count > s.seen.length ? ` The last ${s.seen.length}:` : "";
+  const word = unit === "abs" ? "ABS" : "engine";
+  return `<p>In ${all.checks === 1 ? `the only saved ${word} report` : `${s.count} of the ${all.checks} saved ${word} reports`}.${more}</p><div class="seen">` +
+    s.seen.map((x) => `<button type="button" data-report="${esc(x.id)}"><span>${esc(fmtWhen(x.at))}${x.clock_ok ? "" : " ?"}</span>` +
+      `<span${x.where === "current" ? ' class="now"' : ""}>${x.where === "current" ? "Current" : "Stored"}</span></button>`).join("") + "</div>";
+}
+async function openFault(unit, key, name, tag) {
+  const h = faultHelp(unit, name);
+  const body = (asked) => (h ? `<h3>What it means</h3><p>${esc(h.means)}</p><h3>What to check, in order</h3><ol>${
+      h.checks.map((c) => `<li>${esc(c)}</li>`).join("")}</ol>`
+    : `<p>There are no notes for this one yet.${tag ? ` Search the Land Rover forums for ${esc(tag)}.` : ""}</p>`) +
+    `<h3>When it's been seen</h3>${seenHtml(unit, key, asked)}`;
+  const go = h && FAULT_GO[h.go];
+  openSheet([tag, tidy(name)].filter(Boolean).join("  "), body(),
+    go ? `<button type="button" class="btn primary" data-go="${h.go}">${go[0]}</button>` : "");
+  await recall();                                   // the newest reports
+  if (!$("#sheet").hidden && $("#sheet-title").textContent === [tag, tidy(name)].filter(Boolean).join("  ")) put($("#sheet-body"), body(true));
+}
+document.addEventListener("click", (ev) => {
+  const f = ev.target.closest("[data-fault]"), r = ev.target.closest("#sheet [data-report]"), g = ev.target.closest("#sheet [data-go]");
+  if (f) return openFault(f.dataset.fault, f.dataset.key, f.dataset.name, f.dataset.tag);
+  if (r) { closeSheet(); openHistory(r.dataset.report); }
+  if (g) { closeSheet(); FAULT_GO[g.dataset.go][1](); }
+});
+
 /* ---- ABS check ---- */
 function faultList(block) {
   if (!block) return "<p>Not read.</p>";
   if (block.error) return `<p>Couldn't read: ${esc(block.error)}</p>`;
   if (!block.faults || !block.faults.length) return "<p>None.</p>";
   return '<ul class="faults">' + block.faults.map((f) =>
-    `<li${f.kind ? ' class="hl"' : ""}><span class="code">${esc(f.code)}</span><span>${esc(f.text)}</span></li>`).join("") + "</ul>";
+    `<li class="tap${f.kind ? " hl" : ""}">${faultButton("abs", f, f.code)}</li>`).join("") + "</ul>";
 }
 
 /* ---- what's changed since the last check on the same unit ---- */
@@ -1396,35 +1726,21 @@ function faultList(block) {
 const CHANGES = [["new", "New", "new"], ["back", "Back again", "back again"], ["current", "Now current", "now current"],
                  ["stored", "Now only stored", "now only stored"], ["gone", "Gone", "gone"]];
 const anyChanges = (ch) => CHANGES.some(([k]) => (ch[k] || []).length);
-const sinceWhen = (ch) => (ch.since.cleared ? "the codes were cleared on " : "the check on ") + fmtWhen(ch.since.at) +
-  (ch.since.clock_ok ? "" : " (time not confirmed)");
+const sinceWhen = (ch) => (ch.since.cleared ? "the codes were cleared, " : "the last check, ") + shortWhen(ch.since);
 function changesHtml(ch) {
   if (!ch) return "";
-  if (ch.first) return '<p class="fine">The first check saved for this unit. The next one will show what\'s changed.</p>';
-  if (!anyChanges(ch)) return `<div class="diff"><h3>Nothing has changed since ${esc(sinceWhen(ch))}</h3></div>`;
+  if (ch.first) return "";
+  if (!anyChanges(ch)) return `<div class="diff"><h3>No change since ${esc(sinceWhen(ch))}</h3></div>`;
   return `<div class="diff"><h3>Since ${esc(sinceWhen(ch))}</h3><ul class="changes">` +
     CHANGES.flatMap(([k, word]) => (ch[k] || []).map((f) =>
       `<li><span class="${k === "gone" || k === "stored" ? "went" : "came"}">${word}</span>` +
-      `<span>${esc([f.code, f.text].filter(Boolean).join(" "))}</span></li>`)).join("") + "</ul></div>";
+      `<span>${esc([f.code, tidy(f.text)].filter(Boolean).join(" "))}</span></li>`)).join("") + "</ul></div>";
 }
 function changesShort(ch) {
   if (!ch || ch.first) return "";
   return anyChanges(ch) ? ` ${CHANGES.filter(([k]) => (ch[k] || []).length).map(([k, , w]) => `${ch[k].length} ${w}`).join(", ")} since the last check.`
     : " No change since the last check.";
 }
-
-const ABS_HINTS = {
-  pump: "Pump: press Run pump and listen. If you don't hear it, check the ABS pump fuse and relay first, as they're cheap. If you " +
-        "do, the fuse, relay and motor work, so check the pump's plug, its earth and the voltage at the pump while it " +
-        "runs. If those are good, the motor is sticking: it's part of the modulator. Owners with this code report " +
-        "the ABS, traction control and red brake lights.",
-  shuttle: "Shuttle valve: the switch on the modulator or its plug is the usual cause. The switch is sold on its own " +
-           "(Wabco SWO500030, same part on Defender and Discovery 2). Check the ABS unit's earth as well.",
-  engine: "Engine signal: the ABS unit gets throttle data from the engine ECU over one wire. Check that wire and " +
-          "read the engine ECU's faults.",
-  earth: "Earth: check the ABS unit's earth and its plugs under the seat.",
-  supply: "Supply: check the ABS fuses and the battery voltage.",
-};
 
 function humanProgress(p) {
   let m;
@@ -1448,7 +1764,7 @@ function renderAbs(st) {
   if (st.running) {
     const last = st.progress.length ? humanProgress(st.progress[st.progress.length - 1]) : "Starting";
     body = `<p class="lead">${esc(last)}</p>` +
-      (st.elapsed !== null && st.elapsed !== undefined ? `<p class="fine">${clock(st.elapsed)} so far. Three tries take about 1:30.</p>` : "");
+      (st.elapsed !== null && st.elapsed !== undefined ? `<p class="fine">${clock(st.elapsed)} so far, 1:30 at most.</p>` : "");
   } else if (st.error) {
     body = `<p class="lead">${esc(st.error)}</p><p class="fine">Nothing was changed.</p>`;
     if (st.log) { rawWrap.hidden = false; raw.textContent = st.log; }
@@ -1456,30 +1772,30 @@ function renderAbs(st) {
     body = '<p class="lead">The check tried to send something that isn\'t a read, and it was blocked before ' +
       "reaching the cable. Nothing was changed.</p>" + `<p class="fine">Please report this on the project's GitHub page: ${esc(r.blocked.join(", "))}</p>`;
   } else if (!r.answered) {
-    body = '<p class="lead">The ABS unit didn\'t answer. Nothing was changed.</p><ul>' +
-      "<li>It stops answering once the vehicle has moved. Turn the key off, then on, and run it again before driving.</li>" +
-      "<li>Still nothing? Try once more with the engine idling, or check the ABS unit's earth: a bad earth stops it talking too.</li>" +
-      "<li>If it never answers, this unit may use a different address, and it needs pscan or a Nanocom.</li></ul>";
+    body = '<p class="lead">The ABS unit didn\'t answer. Nothing was changed.</p><ol>' +
+      "<li>Turn the key off, then on, and run it again before driving.</li>" +
+      "<li>Try once more with the engine idling.</li><li>Check the ABS unit's earth.</li></ol>";
     if (r.error) { rawWrap.hidden = false; raw.textContent = r.error; }
   } else {
-    const kinds = new Set([r.current, r.logged].flatMap((b) => (b && b.faults ? b.faults.map((f) => f.kind) : [])));
-    const hints = ["pump", "shuttle", "engine", "earth", "supply"].filter((k) => kinds.has(k))
-      .map((k) => `<p class="hint">${esc(ABS_HINTS[k])}</p>`).join("");
-    body = changesHtml(st.changes) + `<h3>Current faults</h3>${faultList(r.current)}<h3>Stored faults</h3>${faultList(r.logged)}` + hints +
-      '<p class="fine">Codes are in Nanocom\'s format, so you can search forums for them. Names come from the Wabco ' +
-      "list for the Discovery 2, which matches the codes Defender owners report." +
-      (r.versions ? ` Unit: ${esc(r.versions.join(", "))}.` : "") + " Turn the key off and on again before driving.</p>";
+    const any = faultCount(r.current) + faultCount(r.logged);
+    body = fromNote(st, "Run the check") + changesHtml(st.changes) +
+      `<h3>Current faults</h3>${faultList(r.current)}<h3>Stored faults</h3>${faultList(r.logged)}` +
+      `<p class="fine">${any ? "Tap a fault for what to check. " : ""}Turn the key off and on before driving.` +
+      `${r.versions ? ` Unit: ${esc(r.versions.join(", "))}.` : ""}</p>`;
     rawWrap.hidden = false;
     raw.textContent = `current ${r.current && r.current.raw || "-"}\nstored  ${r.logged && r.logged.raw || "-"}\n` +
       Object.entries(r.switch_blocks || {}).map(([k, v]) => `${k}: ${v}`).join("\n");
   }
   box.hidden = false;
-  box.innerHTML = `<span class="lamp ${cls}">${esc(word)}</span><div class="body">${body}</div>`;
+  box.innerHTML = `<span class="lamp ${cls}${st.from ? " was" : ""}">${esc(word)}</span><div class="body">${body}</div>`;
 }
 
 async function openAbs() {
   stopPolling(); show("abs");
-  try { renderAbs(await api("/api/abscheck")); } catch (e) {}
+  try {
+    const [st] = await Promise.all([api("/api/abscheck"), recall()]);
+    renderAbs(orLast(st, lastOne("abs"), "read"));
+  } catch (e) {}
 }
 
 async function runAbs() {
@@ -1501,26 +1817,25 @@ const ABS_JOBS = {
     title: "Clear ABS codes", go: "Clear codes", danger: false,
     points: [
       "Ignition on, engine off, vehicle standing still.",
-      "It wipes the ABS unit's fault memory, current and stored. It can't fix anything: a fault that's " +
-        "still there comes back, sometimes only once you drive off.",
+      "It wipes the current and stored codes. A fault that's still there comes back, sometimes only once you drive.",
       "It reads the codes before and after, so you can see what went.",
     ],
-    fine: "Uses the clear command proven on both a Discovery 2's and a Defender's Wabco unit. Up to a minute " +
-      "while the ABS unit wakes up.",
+    more: "<p>It can't fix anything, only wipe the ABS unit's memory.</p><p>The clear command is proven on both a Discovery 2's and a " +
+      "Defender's Wabco unit. It takes up to a minute while the ABS unit wakes up.</p>",
   },
   pump: {
     title: "Run the ABS pump", go: "Run pump", danger: true,
     points: [
-      "Parked on level ground, handbrake on, engine off, ignition on.",
+      "Parked on level ground, handbrake on, ignition on, engine off.",
       "Keep your foot off the brake pedal.",
-      "It asks the ABS unit to run its pump once, for about two seconds. Listen under the bonnet.",
-      "If the pump is still running 10 seconds after this says it's done, turn the key off.",
+      "It runs the pump once, for about two seconds. Listen under the bonnet.",
+      "Still running 10 seconds after this says it's done? Turn the key off.",
     ],
-    fine: "The command was captured from the factory tool on a Discovery 2's Wabco unit, and has run the pump on a " +
-      "1999 Defender. If a unit refuses it, nothing changes. It's only sent if the wheel speeds show the vehicle " +
-      "standing still.",
+    more: "<p>It's only sent if the wheel speeds show the vehicle standing still.</p><p>The command was captured from the factory tool on a " +
+      "Discovery 2's Wabco unit, and has run the pump on a 1999 Defender. If a unit refuses it, nothing changes.</p>",
   },
 };
+$("#abstool-more").addEventListener("click", () => openSheet(ABS_JOBS[absJob].title, ABS_JOBS[absJob].more));
 let absJob = null;   // "clear" or "pump" while its screen is open
 
 /* ---- did a test work? The answer goes in its History report ---- */
@@ -1530,7 +1845,7 @@ function askWorked(r, question, yes, no) {
   const btn = (v, label) => `<button type="button" class="btn" data-worked="${v}" data-id="${esc(r.saved.id)}" ` +
     `data-seq="${r.saved.seq}" aria-pressed="${r.worked === v}">${label}</button>`;
   return `<div class="worked"><b>${question}</b><div>${btn(true, yes)}${btn(false, no)}</div>` +
-    `<p>${r.worked === null || r.worked === undefined ? "Your answer goes in the History report." : "Saved in the History report."}</p></div>`;
+    (r.worked === null || r.worked === undefined ? "" : "<p>Saved in the History report.</p>") + "</div>";
 }
 async function sayWorked(b) {
   await api(`/api/history/${b.dataset.id}/test`, "POST", { seq: Number(b.dataset.seq), worked: b.dataset.worked === "true" });
@@ -1562,8 +1877,7 @@ function openAbsJob(job) {
   go.className = "btn " + (j.danger ? "danger solid" : "primary");
   $("#abstool-raw-wrap").hidden = true;
   $("#abstool-body").innerHTML = `<div class="confirm${j.danger ? " danger" : ""}">` +
-    `<span class="lamp">Not run</span><div><ol>${j.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ol>` +
-    `<p class="fine">${esc(j.fine)}</p></div></div>`;
+    `<span class="lamp">Not run</span><div><ol>${j.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ol></div></div>`;
 }
 
 function renderAbsJob(st) {
@@ -1577,7 +1891,7 @@ function renderAbsJob(st) {
   if (st.running) {
     const last = st.progress.length ? humanProgress(st.progress[st.progress.length - 1]) : "Waking the ABS unit";
     body = `<p class="lead">${esc(last)}</p>` + (st.elapsed !== null && st.elapsed !== undefined
-      ? `<p class="fine">${clock(st.elapsed)} so far. The ABS unit can take up to a minute to answer.</p>` : "");
+      ? `<p class="fine">${clock(st.elapsed)} so far, up to a minute.</p>` : "");
   } else if (st.error || !r) {
     cls = "check"; word = "No answer";
     body = `<p class="lead">${esc(st.error || "It stopped before it finished.")}</p>` +
@@ -1603,8 +1917,7 @@ function renderAbsJob(st) {
         body = `<p class="lead">${stayed.length ? "Cleared, but these came straight back, so their cause is still there."
           : "The ABS unit cleared its fault memory."}</p>` + lists +
           `<h3>Stored faults after</h3>${faultList(afterLog)}` +
-          '<p class="fine">Turn the key off and on before driving. Some faults, like the pump ones, only come back ' +
-          "once you drive off: run the check again after a short drive.</p>";
+          '<p class="fine">Turn the key off and on before driving, then check again after a short drive.</p>';
       } else {
         cls = "check"; word = "Refused";
         body = `<p class="lead">The ABS unit refused the clear.</p><p class="fine">${esc(r.refused || "")}. Nothing was changed.</p>` + lists;
@@ -1617,18 +1930,16 @@ function renderAbsJob(st) {
       cls = "pass"; word = "Sent";
       if (r.worked === true) word = "Heard";
       if (r.worked === false) { cls = "fail"; word = "Not heard"; }
-      const heard = "The pump motor, its relay and fuse work. Clear the codes and drive off gently. If 01-05 comes back, " +
-        "the pump is struggling: check its plug and earth, and measure the voltage at the pump during a pump run. Well " +
-        "below the battery's voltage points to the wiring or the earth, and close to it points to the pump.";
+      const heard = "The motor, its relay and its fuse work. If 01-05 comes back once you've cleared the codes and driven, check the " +
+        "pump's plug and earth, and measure the voltage at the pump during a pump run.";
       const silent = "Check the ABS pump fuse and relay. If they're fine, the motor is seized or its wiring is broken.";
       body = '<p class="lead">The ABS unit accepted the pump run.</p>' + pumpAsk(r) +
         "<p><b>Still running after 10 seconds?</b> Turn the key off.</p>" +
-        (r.worked === true ? `<p>${heard}</p>` : r.worked === false ? `<p>${silent}</p>`
-          : `<ul><li><b>Heard it:</b> ${heard}</li><li><b>Didn't hear it:</b> ${silent}</li></ul>`) + lists;
+        (r.worked === true ? `<p>${heard}</p>` : r.worked === false ? `<p>${silent}</p>` : "") + lists;
     } else {
       cls = "check"; word = "Refused";
       body = `<p class="lead">The ABS unit refused the pump run, so nothing was run.</p><p class="fine">${esc(r.refused || "")}. ` +
-        "This unit may use a different command for the pump. A Nanocom or a garage tool can run it.</p>" + lists;
+        "A Nanocom or a garage tool may be able to run it.</p>" + lists;
     }
     rawWrap.hidden = false;
     raw.textContent = [["current before", r.before && r.before.current], ["stored before", r.before && r.before.logged],
@@ -1671,7 +1982,7 @@ function renderLive(st) {
     const last = st.progress.length ? humanProgress(st.progress[st.progress.length - 1]) : "Waking the ABS unit";
     status = `${last}. ${st.elapsed ? clock(st.elapsed) + " so far, " : ""}up to a minute.`;
   } else if (st.running) {
-    status = "Reading about every 1.5 s. Wiggle a plug or press the brake pedal and watch what changes.";
+    status = "Reading. Wiggle a plug or press the brake pedal, and watch what changes.";
   } else {
     status = st.error ? `Stopped: ${st.error}` : "Stopped. Press Start to read again.";
   }
@@ -1679,30 +1990,28 @@ function renderLive(st) {
   const ch = live && live.changes.length
     ? '<ul class="changes">' + live.changes.slice().reverse().map((c) =>
         `<li><span class="at">${esc(c.at)}</span><span class="${c.came ? "came" : "went"}">${c.came ? "came" : "went"}</span>` +
-        `<span><b>${esc(c.code)}</b> ${esc(c.text)}</span></li>`).join("") + "</ul>"
-    : '<p class="note">None yet. A fault that comes or goes while you wiggle a plug shows here.</p>';
-  $("#abslive-faults").innerHTML = "<h3>Current faults</h3>" +
+        `<span><b>${esc(c.code)}</b> ${esc(tidy(c.text))}</span></li>`).join("") + "</ul>"
+    : '<p class="note">None yet.</p>';
+  put($("#abslive-faults"), "<h3>Current faults</h3>" +
     (live && live.current ? faultList({ faults: live.current }) : '<p class="note">Waiting for the first reading.</p>') +
-    '<h3 style="margin-top:12px">Changes</h3>' + ch;
+    '<h3 style="margin-top:12px">Changes</h3>' + ch);
   const sensors = live && live.sensors;
   const speeds = (live && live.speeds) || [];
   $("#abslive-wheels").innerHTML = "<h3>Wheel speed sensors</h3>" + (sensors
     ? '<div class="wheels">' + WHEEL_GRID.map((w) => {
         const s = sensors.find((x) => x.wheel === w), v = speeds.find((x) => x.wheel === w);
-        return `<div class="wheel${s && !s.ok ? " warn" : ""}${v && v.turning ? " turning" : ""}"><small>${esc(w)}</small>` +
+        return `<div class="wheel${s && !s.ok ? " warn" : ""}${v && v.turning ? " turning" : ""}"><small>${esc(w[0].toUpperCase() + w.slice(1))}</small>` +
           `<b>${s ? s.volts.toFixed(2) + " V" : "-"}</b><span class="spin"><span>${v ? (v.turning ? "turning" : "still") : ""}</span>` +
           `<span class="turned">${v && v.turned ? "has turned" : ""}</span></span></div>`;
       }).join("") + "</div>" +
-      '<p class="note" style="font-size:13px;margin-top:6px">2.0 to 2.4 V at rest is normal. Turn each wheel and check ' +
-      "it gets marked. Front and rear are confirmed on a Defender; left and right come from a Discovery 2.</p>"
+      '<p class="note" style="font-size:16px;margin-top:6px">2.0 to 2.4 V at rest. Turn each wheel to check it.</p>'
     : '<p class="note">Waiting.</p>');
   const sw = live ? live.switches.map((x) =>
     `<div class="kv"><span>Switches ${esc(x.lid)}${x.flipped.length ? `, changed: ${esc(x.flipped.join(", "))}` : ""}</span>` +
     `<b class="bitsraw">${esc(x.raw)}</b></div>`).join("") : "";
   $("#abslive-misc").innerHTML = (live
-    ? `<div class="kv"><span>Battery, as the ABS unit sees it</span><b>${live.supply != null ? live.supply.toFixed(1) + " V" : "-"}</b></div>` +
-      sw + '<p class="note" style="font-size:13px;margin-top:4px">A bit that changes when you press the brake pedal ' +
-      "is probably the shuttle valve switch.</p>"
+    ? `<div class="kv"><span>Battery at the ABS unit</span><b>${live.supply != null ? live.supply.toFixed(1) + " V" : "-"}</b></div>` +
+      sw
     : '<p class="note">Waiting.</p>');
 }
 async function startLive() {
@@ -1719,7 +2028,8 @@ async function startLive() {
 async function openAbsLive() {
   setActive(null); clearView();
   show("abslive");
-  $("#abslive-faults").innerHTML = $("#abslive-wheels").innerHTML = $("#abslive-misc").innerHTML = "";
+  put($("#abslive-faults"), "");
+  $("#abslive-wheels").innerHTML = $("#abslive-misc").innerHTML = "";
   await startLive();
 }
 async function toggleLive() {
@@ -1752,35 +2062,41 @@ const FAMILY_FROM = {
 // svtnp006, sttlp009 ...). These ones owners have reported as stock maps on AULRO and Defender2.
 const LR_TUNE = /^s[a-z]{4}\d{3}$/i;
 const SEEN_STOCK = new Set(["sutzp004", "sutzp005", "suhdr009", "svtnp006", "svdhg003", "svdxe008", "sttlp009", "sthle022"]);
+// Whether the map looks like Land Rover's own: a line on the screen, and the reasons behind More.
 function remapHint(i) {
   const names = [i.config_tune, i.fuel_tune].filter(Boolean);
   if (!names.length) return "";
-  let p;
   const odd = names.filter((n) => !LR_TUNE.test(n));
-  if (odd.length) {
-    p = `${odd.map(esc).join(" and ")} ${odd.length > 1 ? "don't" : "doesn't"} look like a Land Rover name ` +
-      "(theirs are an s, four letters and three digits, like sutzp005), so it has very likely been remapped.";
-  } else {
-    p = (names.every((n) => SEEN_STOCK.has(n.toLowerCase())) ? "Both are names owners have reported as stock Land Rover maps. "
-      : "Both look like Land Rover's own names. ") + "That suggests a standard map, but a tuner can keep a stock name.";
+  return `<p class="hint">${odd.length ? `Very likely remapped: ${odd.map(esc).join(" and ")} ${odd.length > 1 ? "aren't" : "isn't"} a Land Rover name.`
+    : "Looks like a standard Land Rover map."}</p>`;
+}
+function ecuMore(s) {
+  const i = (s && s.info) || {}, names = [i.config_tune, i.fuel_tune].filter(Boolean);
+  let h = "<p>It reads the names in the engine ECU once, when you press Read, and keeps the answer.</p>";
+  if (i.family) h += `<p>${esc(FAMILY[i.family] || "")} ${esc(FAMILY_FROM[i.family_from] || "")}</p>`;
+  if (names.length) {
+    h += "<h3>Is it remapped?</h3><p>Land Rover's own names are an s, four letters and three digits, like sutzp005. " +
+      (names.every((n) => SEEN_STOCK.has(n.toLowerCase())) ? "Owners have reported both of these as stock maps. " : "") +
+      "A tuner can keep a stock name, though, and a tuning box on the wiring wouldn't show here.</p>";
+    if (i.family === "MSB") h += "<p>An MSB's chip can't be rewritten through the diagnostic socket, so a remap means a swapped chip. The sure " +
+      "check is opening the ECU to see if the chip sits in a socket.</p>";
+    if (i.family === "NNN") h += "<p>An NNN can be written through the diagnostic socket. The sure check is reading the whole map with a Nanocom and " +
+      "comparing it with a stock one.</p>";
   }
-  if (i.family === "MSB") p += " An MSB's chip can't be rewritten through the diagnostic socket, so a remap means a " +
-    "swapped chip: the sure check is opening the ECU to see if the chip sits in a socket. A tuning box on the wiring wouldn't show here either.";
-  else if (i.family === "NNN") p += " An NNN can be flashed through the socket, so the sure check is reading the whole map " +
-    "with a Nanocom and comparing it with a stock one. A tuning box on the wiring wouldn't show here either.";
-  return `<p class="hint">${p}</p>`;
+  return h;
 }
 function ecuRows(i) {
   const missing = '<span class="muted">Not reported</span>';
   const row = (k, v, fallback) => `<dt>${k}</dt><dd>${v ? esc(v) : fallback || missing}</dd>`;
   return row("Map (config tune)", i.config_tune) + row("Fuel tune", i.fuel_tune) +
     row("Homologation", i.homologation) +
-    row("Part number", i.part_number, '<span class="muted">Not reported: check the label on the ECU</span>') +
+    row("Part number", i.part_number, '<span class="muted">On the ECU\'s label</span>') +
     (i.vin ? row("VIN in the ECU", i.vin) : "");
 }
+let ecuSaved = null;
 function renderEcu(st) {
   const box = $("#ecu-out"), raw = $("#ecu-raw"), rawWrap = $("#ecu-raw-wrap");
-  const s = st.saved;
+  const s = ecuSaved = st.saved;
   $("#ecu-run").disabled = st.running;
   $("#ecu-run").textContent = st.running ? "Reading…" : s || st.error ? "Read again" : "Read";
   rawWrap.hidden = true;
@@ -1788,8 +2104,7 @@ function renderEcu(st) {
   const [cls, word] = st.error && !st.running ? ["check", "No answer"] : ecuLamp(st);
   let body = "";
   if (st.running) {
-    body = '<p class="lead">Talking to the engine ECU</p><p class="fine">Two or three reads, then it lets go of the ' +
-      "cable. If openhood was running it has stopped, as one thing uses the cable at a time: press Gauges to start it again.</p>";
+    body = '<p class="lead">Talking to the engine ECU</p>';
   } else {
     if (st.error) {
       body += `<p class="lead">${esc(st.error)}</p><p class="fine">Nothing was changed.` +
@@ -1797,10 +2112,8 @@ function renderEcu(st) {
       if (st.log) { rawWrap.hidden = false; raw.textContent = st.log; }
     }
     if (s) {
-      const fam = s.info && s.info.family;
       body += `<dl class="ecu-list">${ecuRows(s.info || {})}</dl>` + remapHint(s.info || {}) +
-        `<p class="fine">${fam ? esc(FAMILY[fam]) + " " + esc(FAMILY_FROM[s.info.family_from] || "") + " " : ""}` +
-        `Read ${esc(s.read_at)} with ${esc(s.via)}.</p>`;
+        `<p class="fine">Read ${esc(s.read_at)} with ${esc(s.via)}.</p>`;
       if (!st.error) {
         rawWrap.hidden = false;
         raw.textContent = Object.entries(s.raw || {}).map(([k, v]) => `${k}: ${v}`).join("\n");
@@ -1891,9 +2204,9 @@ function buildGauges() {
   t.peak = svgEl("path", { d: "M200 30 L190 9 L210 9 Z", class: "peak" }, t);  // peak marker on the rim
   t.peak.style.transformOrigin = "200px 200px";
   const needle = svgEl("g", { class: "needle" }, t);
-  svgEl("path", { d: "M195 226 L205 226 L201.6 40 L198.4 40 Z", fill: "#2d3e33" }, needle);
-  svgEl("circle", { cx: 200, cy: 200, r: 15, fill: "#2d3e33" }, t);
-  svgEl("circle", { cx: 200, cy: 200, r: 5, fill: "#ffffff" }, t);
+  svgEl("path", { d: "M195 226 L205 226 L201.6 40 L198.4 40 Z" }, needle);
+  svgEl("circle", { cx: 200, cy: 200, r: 15, class: "hub" }, t);
+  svgEl("circle", { cx: 200, cy: 200, r: 5, class: "hub-dot" }, t);
   t.needle = needle;
   needle.style.transform = `rotate(${SWEEP[0]}deg)`;
   for (const g of Object.values(ARCS)) {
@@ -1916,20 +2229,20 @@ function buildGauges() {
   }
   // Injector balance: a band for the normal ±4, bars growing up or down from zero.
   const b = $("#ec-balance"), y = (c) => BAL.mid - c * BAL.px, right = BAL.x0 + 5 * BAL.col;
-  svgEl("rect", { x: BAL.x0, y: y(4), width: 5 * BAL.col, height: 8 * BAL.px, fill: "#e8ece7" }, b);
+  svgEl("rect", { x: BAL.x0, y: y(4), width: 5 * BAL.col, height: 8 * BAL.px, class: "bal-ok" }, b);
   for (const c of [BAL.lim, -BAL.lim]) {
-    svgEl("line", { x1: BAL.x0, y1: y(c), x2: right, y2: y(c), stroke: "#b5beb4", "stroke-width": 1.5, "stroke-dasharray": "4 5" }, b);
+    svgEl("line", { x1: BAL.x0, y1: y(c), x2: right, y2: y(c), class: "bal-line", "stroke-width": 1.5, "stroke-dasharray": "4 5" }, b);
   }
-  svgEl("line", { x1: BAL.x0, y1: BAL.mid, x2: right, y2: BAL.mid, stroke: "#2d3e33", "stroke-width": 2 }, b);
+  svgEl("line", { x1: BAL.x0, y1: BAL.mid, x2: right, y2: BAL.mid, class: "bal-zero", "stroke-width": 2 }, b);
   for (const [c, label] of [[BAL.lim, "+12"], [4, "+4"], [0, "0"], [-4, "-4"], [-BAL.lim, "-12"]]) {
-    svgEl("text", { x: BAL.x0 - 8, y: y(c) + 5, "text-anchor": "end", "font-size": 13, fill: "#56615a" }, b, label);
+    svgEl("text", { x: BAL.x0 - 8, y: y(c) + 5, "text-anchor": "end", "font-size": 16, class: "bal-lbl" }, b, label);
   }
   b.bars = [];
   for (let i = 0; i < 5; i++) {
     const cx = BAL.x0 + BAL.col / 2 + i * BAL.col;
-    const rect = svgEl("rect", { x: cx - 18, y: BAL.mid, width: 36, height: 0, rx: 4, fill: "#2d3e33" }, b);
-    const val = svgEl("text", { x: cx, y: BAL.mid - 8, "text-anchor": "middle", "font-size": 16, "font-weight": 800, fill: "#2d3e33" }, b, "-");
-    svgEl("text", { x: cx, y: 190, "text-anchor": "middle", "font-size": 14, "font-weight": 700, fill: "#56615a" }, b, `Cyl ${i + 1}`);
+    const rect = svgEl("rect", { x: cx - 18, y: BAL.mid, width: 36, height: 0, rx: 4, class: "bal-bar" }, b);
+    const val = svgEl("text", { x: cx, y: BAL.mid - 8, "text-anchor": "middle", "font-size": 18, "font-weight": 800, class: "bal-val" }, b, "-");
+    svgEl("text", { x: cx, y: 190, "text-anchor": "middle", "font-size": 16, "font-weight": 700, class: "bal-lbl" }, b, `Cyl ${i + 1}`);
     b.bars.push({ rect, val });
   }
 }
@@ -2014,7 +2327,7 @@ function renderCheck(v, dropped) {
     const c = Math.max(-BAL.lim, Math.min(BAL.lim, val)), h = Math.abs(c) * BAL.px;
     rect.setAttribute("y", c >= 0 ? BAL.mid - h : BAL.mid);
     rect.setAttribute("height", h);
-    rect.setAttribute("fill", Math.abs(val) > 4 ? "#f0a020" : "#2d3e33");
+    rect.classList.toggle("off", Math.abs(val) > 4);
     label.textContent = signed(val);
     label.setAttribute("y", c >= 0 ? BAL.mid - h - 7 : BAL.mid + h + 17);
   });
@@ -2023,14 +2336,12 @@ function renderCheck(v, dropped) {
   if (num(v.coolant) && v.coolant < 80) not.push("the engine isn't warm yet");
   if (num(v.rpm) && v.rpm > 1000) not.push("it isn't idling");
   let note, warn = false;
-  if (!bal.some(num)) note = "No balance readings yet. Read them warm and idling.";
-  else if (not.length) note = `Best read warm at a steady idle. Right now ${not.join(" and ")}.`;
-  else if (!out.length) note = "All five are within ±4, so the injectors are evenly matched.";
+  if (!bal.some(num)) note = "Read it warm and idling.";
+  else if (not.length) note = `Best read warm and idling: ${not.join(" and ")}.`;
+  else if (!out.length) note = "All five are within ±4: evenly matched.";
   else {
     warn = true;
-    note = `Cylinder${out.length > 1 ? "s" : ""} ${out.join(", ")} ${out.length > 1 ? "are" : "is"} outside ±4. If ` +
-      `${out.length > 1 ? "they stay" : "it stays"} there at a warm idle, that injector or its wiring is worth a look. ` +
-      "A weak battery can upset these figures too.";
+    note = `Cylinder${out.length > 1 ? "s" : ""} ${out.join(", ")} ${out.length > 1 ? "are" : "is"} outside ±4. Check the injector and its wiring.`;
   }
   const bn = $("#ec-balance-note"); bn.textContent = note; bn.classList.toggle("warn", warn);
 
@@ -2042,8 +2353,8 @@ function renderCheck(v, dropped) {
   // track 3 sitting at 0 isn't a fault and isn't checked.
   const t3unused = num(t3) && t3 < 0.1;
   const followBad = num(t2) && num(t3) && !t3unused && Math.abs(t3 - t2) > 0.3;
-  if (supBad) msgs.push("The supply should stay between 4.9 and 5.1 V. Check the pedal's plug and wiring.");
-  if (mirrorBad) msgs.push("Tracks 1 and 2 should mirror each other, adding up to about 5 V.");
+  if (supBad) msgs.push("The supply should be 4.9 to 5.1 V. Check the pedal's plug.");
+  if (mirrorBad) msgs.push("Tracks 1 and 2 should add up to about 5 V.");
   if (followBad) msgs.push("Track 3 should stay close to track 2.");
   const tracks = { pedal: [t1, 5, mirrorBad], pedal2: [t2, 5, mirrorBad], pedal3: [t3, 5, followBad], pedalSupply: [sup, 5.5, supBad] };
   for (const [key, [val, full, bad]] of Object.entries(tracks)) {
@@ -2055,33 +2366,29 @@ function renderCheck(v, dropped) {
   const pn = $("#ec-pedal-note");
   pn.classList.toggle("warn", msgs.length > 0);
   pn.textContent = msgs.length ? msgs.join(" ")
-    : !num(t1) ? "No pedal readings yet. Ignition on is enough; the engine doesn't need to run."
-    : !num(t2) || !num(t3) ? "Tracks 2 and 3 weren't in this engine ECU's reply, so only track 1 and the supply are shown."
-    : t3unused ? "Tracks 1 and 2 agree. Track 3 reads 0, which is normal on early (EU2) Td5 engine ECUs, so it isn't checked. Press the pedal slowly to the floor and back: tracks 1 and 2 should move smoothly, with no jumps."
-    : "The tracks agree. Press the pedal slowly to the floor and back: each one should move smoothly, with no jumps.";
+    : !num(t1) ? "Ignition on is enough."
+    : !num(t2) || !num(t3) ? "Only track 1 and the supply came back."
+    : `${t3unused ? "Tracks 1 and 2" : "All three tracks"} agree. Press slowly to the floor and back: no jumps.`;
 
   // tiles
   setTile("#e-idle", num(v.idleError) ? signed(v.idleError) : "-");
   const ft = v.fuelTemp, ct = v.coolant, now = performance.now() / 1000;
-  let fc = "-", fcSmall = "Once warm, fuel runs about 10° below the coolant.", fcWarn = false;
+  let fc = "-", fcSmall = "About 10° apart, once warm", fcWarn = false;
   if (num(ft) && num(ct)) {
-    fc = `${ft.toFixed(0)}° fuel, ${ct.toFixed(0)}° coolant`;
-    if (sess.fuelStuckSince !== null && now - sess.fuelStuckSince >= 60) {
-      fcWarn = true;
-      fcSmall = "Fuel has sat at exactly 60° for a minute. That's the engine ECU's stand-in value when the sensor fails, so check the sensor and its plug.";
-    } else if (ct < 75) fcSmall = "Check again once the engine is warm: fuel should then run about 10° below the coolant.";
-    else if (ft > ct + 5) { fcWarn = true; fcSmall = "Fuel is hotter than the coolant, which is unusual. Check the fuel temperature sensor."; }
-    else if (ct - ft > 25) fcSmall = `${(ct - ft).toFixed(0)}° below the coolant. Fuel warms more slowly; after a longer run it should settle about 10° below.`;
-    else fcSmall = `${(ct - ft).toFixed(0)}° below the coolant. About 10° below is normal.`;
+    fc = `${ft.toFixed(0)}° / ${ct.toFixed(0)}°`;
+    if (sess.fuelStuckSince !== null && now - sess.fuelStuckSince >= 60) { fcWarn = true; fcSmall = "Stuck at 60°: check the fuel sensor"; }
+    else if (ct < 75) fcSmall = "Check again once warm";
+    else if (ft > ct + 5) { fcWarn = true; fcSmall = "Fuel is hotter: check its sensor"; }
+    else fcSmall = `Fuel is ${(ct - ft).toFixed(0)}° below. About 10° is normal`;
   }
   setTile("#e-fuelcool", fc, { small: fcSmall, warn: fcWarn });
   setTile("#e-peaks", sess.rpmPeak ? `${Math.round(sess.rpmPeak).toLocaleString("en-GB")} rpm` : "-",
           { small: num(sess.boostPeak) && sess.boostPeak > -1 ? `${sess.boostPeak.toFixed(2)} bar boost` : "" });
   setTile("#e-maf", num(v.maf) ? v.maf.toFixed(0) : "-",
-          { small: num(v.mafVolts) ? `Sensor ${v.mafVolts.toFixed(2)} V (unconfirmed)` : "" });
+          { small: num(v.mafVolts) ? `${v.mafVolts.toFixed(2)} V, unconfirmed` : "" });
   setTile("#e-fuel", num(v.fuel) ? v.fuel.toFixed(1) : "-");
   setTile("#e-map", num(v.mapKpa) ? v.mapKpa.toFixed(0) : "-",
-          { small: num(v.ambientKpa) ? `Outside air ${v.ambientKpa.toFixed(0)} kPa` : "" });
+          { small: num(v.ambientKpa) ? `Outside ${v.ambientKpa.toFixed(0)}` : "" });
   setTile("#e-wg", num(v.wastegate) ? v.wastegate.toFixed(0) : "-");
   setTile("#e-dropped", String(dropped || 0), { warn: dropped > 20 });
 }
@@ -2097,6 +2404,7 @@ function showGaugePage(p) {
   gPage = p;
   $("#g-drive").hidden = p !== "drive";
   $("#g-check").hidden = p !== "check";
+  $("#g-more").hidden = p !== "check";
   document.querySelectorAll("[data-gpage]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.gpage === p)));
 }
 
@@ -2112,8 +2420,8 @@ function savedMessage(r, g) {
     : `${rows}, in ${g.log_dir} on the Pi.`;
   const marks = r.marks ? ` It has ${r.marks} mark${r.marks === 1 ? "" : "s"}.` : "";
   message(r.diagnostic ? "Diagnostic data saved" : r.rows ? "Recording saved" : "Recording ended",
-    `${why}${what}${marks} To copy ${r.diagnostic ? "them" : "it"} to a USB stick, open History, then Storage, ` +
-    "then Copy to USB. Or run this on your Mac:",
+    `${why}${what}${marks} To copy ${r.diagnostic ? "them" : "it"} to a USB stick: History, Storage, Copy to USB. ` +
+    "Or from another computer on the same network:",
     ip ? `scp ${h.user}@${ip}:${g.log_dir}/${r.file.replace(/\.csv$/, "")}* ~/Downloads/` : `It's in ${g.log_dir} on the Pi.`,
     openGauges);
 }
@@ -2199,13 +2507,13 @@ function renderGauges(g) {
     : "openhood stopped. Check the cable, then try again.", "bad");
   if (g.tool !== "ready") return gaugeState(g.note || "Starting openhood…", "");
   if (g.status === "failed" && /last session open/.test(g.error || ""))
-    return gaugeState("The engine ECU still has its last session open. Waiting for it to close…", "amber");
+    return gaugeState("The engine ECU still has its last session open. Waiting…", "amber");
   if (why && g.status !== "connected") return gaugeState(`Lost the engine ECU: ${why[0].toLowerCase()}${why.slice(1)}. Reconnecting…`, "bad");
   if (g.status === "failed") return gaugeState(`No answer from the engine ECU${g.error ? `: ${g.error.replace(/\.$/, "")}` : ""}. Is the ignition on? Still trying.`, "amber");
   if (g.status === "lost") return gaugeState("Lost the engine ECU. Reconnecting…", "amber");
   if (g.status !== "connected") return gaugeState("Connecting to the engine ECU. Ignition on?", "");
   if (!live) return gaugeState("Connected, waiting for readings…", "amber");
-  gaugeState("Live from the engine ECU, read-only", "ok");
+  gaugeState(g.recording ? "Live" : "Live from the engine ECU", "ok");
 }
 
 async function openGauges() {
@@ -2234,12 +2542,10 @@ async function openGauges() {
 const fc = { engine: "list", abs: "list", chain: false };
 const ENGINE_CLEAR = {
   points: [
-    "Ignition on. The engine can be off or idling.",
-    "It wipes the engine ECU's fault memory. It can't fix anything: a fault that's still there comes back, " +
-      "some only once you drive.",
+    "Ignition on, engine off or idling.",
+    "It wipes the current and stored codes. A fault that's still there comes back, some only once you drive.",
     "It reads the codes before and after, so you can see what went.",
   ],
-  fine: "The same clear discovery2-diag's Dashboard sends, which a Defender Td5's engine ECU accepted. Up to 30 seconds.",
 };
 
 // With no air con fitted, the engine ECU always reports the air con fan and clutch drives as open
@@ -2247,35 +2553,21 @@ const ENGINE_CLEAR = {
 const counted = (items) => (items || []).filter((f) => !(f.kind === "aircon" && vehicle.aircon === false));
 function engList(items, cls) {
   if (!items || !items.length) return "<p>None.</p>";
-  return '<ul class="faults eng">' + items.map((f) => `<li class="${cls}">` +
-    (f.num ? `<span class="code">${esc(f.num)}</span>` : "") + `<span>${esc(f.text)}</span></li>`).join("") + "</ul>";
+  return '<ul class="faults eng">' + items.map((f) => `<li class="tap ${cls}">${faultButton("engine", f, f.num)}</li>`).join("") + "</ul>";
 }
-const FUEL_PUMP_HINT = "Fuel pump drive: an open circuit between the engine ECU and the fuel pump relay's coil. Check " +
-  "the relay, its socket and wiring, and any aftermarket immobiliser wired in. Fuel pump, under Output tests, shows if the " +
-  "ECU can switch it. Current with the engine running? The pump may be getting its power another way.";
 // The fault list in the cards: the air con loads and the bits with no name each get one grey line.
 function engineCodes(b) {
   if (!b) return "<p>Not read.</p>";
   const cur = b.current || [], sto = b.stored || [];
   let h = `<h3>Current faults</h3>${engList(counted(cur), "")}<h3>Stored faults</h3>${engList(counted(sto), "stored")}`;
-  if ([...cur, ...sto].some((f) => f.kind === "fuelpump")) h += `<p class="hint">${esc(FUEL_PUMP_HINT)}</p>`;
-  const ac = [...new Set([...cur, ...sto].filter((f) => f.kind === "aircon").map((f) => f.text))];
-  if (ac.length && vehicle.aircon === false) {
-    const where = [cur.some((f) => f.kind === "aircon") && "current", sto.some((f) => f.kind === "aircon") && "stored"]
-      .filter(Boolean).join(" and ");
-    h += `<p class="fine">Also set, ${where}: ${esc(ac.join(", "))}. Normal with no air con fitted, ` +
-      "and they always come back, so they don't count.</p>";
-  } else if (ac.length && vehicle.aircon === null) {
-    h += '<p class="fine">No air con fitted? Then the air con faults are normal and always come back. ' +
-      "Choose Not fitted under Your vehicle, on Home, and they won't count.</p>";
+  const fine = [];
+  if (counted([...cur, ...sto]).length) fine.push("Tap a fault for what to check.");
+  if ([...cur, ...sto].some((f) => f.kind === "aircon")) {
+    if (vehicle.aircon === false) fine.push("Air con faults not shown: normal with none fitted.");
+    else if (vehicle.aircon === null) fine.push("No air con fitted? Say so under Your vehicle, on Home.");
   }
-  if (b.unnamed && b.unnamed.length)
-    h += `<p class="fine">Set bits with no name: ${esc(b.unnamed.map((f) => (f.num ? `${f.num} (${f.text})` : f.text)).join("; "))}. ` +
-      "Nanocom shows these as invalid codes.</p>";
-  if ([...cur, ...sto].some((f) => f.num))
-    h += '<p class="fine">Numbers are in Nanocom\'s format, so you can search forums for them. A fault has one number ' +
-      "when it's current and another when it's stored.</p>";
-  return h;
+  if (b.names === null && b.unnamed && b.unnamed.length) fine.push(`Bits with no name: ${b.unnamed.map((f) => f.num || f.text).join(", ")}.`);
+  return h + (fine.length ? `<p class="fine">${esc(fine.join(" "))}</p>` : "");
 }
 function engineLamp(st) {
   if (!st) return ["", "Not read"];
@@ -2291,8 +2583,7 @@ function engineLamp(st) {
   return ["pass", "No faults"];
 }
 function askBody(title, j) {
-  return `<p class="lead">${esc(title)}</p><ol>${j.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ol>` +
-    `<p class="fine">${esc(j.fine)}</p>`;
+  return `<p class="lead">${esc(title)}</p><ol>${j.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ol>`;
 }
 const CONNECT_STEPS = {
   "clearing any stale link": "Closing any old link first",
@@ -2310,17 +2601,18 @@ function working(st, who, usual) {
 function engineBody(st) {
   if (fc.engine === "ask") return askBody("Clear the engine fault codes?", ENGINE_CLEAR);
   if (!st) return "";
-  if (st.running) return working(st, "engine ECU", st.mode === "clear" ? "Up to 30 seconds." : "Usually under 30 seconds.");
+  if (st.running) return working(st, "engine ECU", "Up to 30 seconds.");
   const r = st.result;
   if (st.error) return `<p class="lead">${esc(st.error)}</p><p class="fine">${r && r.blocked ? "A request was blocked " +
-    "before it reached the cable. " : ""}Nothing was changed. Check the ignition is on and the cable is in, then try again.</p>`;
+    "before it reached the cable. " : ""}Nothing was changed. Is the ignition on and the cable in?</p>`;
   if (!r) return '<p class="note">Not read yet.</p>';
+  const from = fromNote(st, "Press Read");
   if (r.stopped) return '<p class="lead">Stopped before it finished.</p><p class="fine">Press Read to see where it got to.</p>';
-  if (r.mode === "read") return changesHtml(st.changes) + engineCodes(r.faults);
+  if (r.mode === "read") return from + changesHtml(st.changes) + engineCodes(r.faults);
   const before = r.before || {}, after = r.after;
-  if (r.refused) return `<p class="lead">The engine ECU refused the clear. Nothing was changed.</p>` +
+  if (r.refused) return from + `<p class="lead">The engine ECU refused the clear. Nothing was changed.</p>` +
     `<p class="fine">${esc(r.refused)}</p>` + engineCodes(before);
-  if (!after) return `<p class="lead">${r.done ? "Cleared, but the read after it didn't come back." :
+  if (!after) return from + `<p class="lead">${r.done ? "Cleared, but the read after it didn't come back." :
     "No reply to the clear, so it may or may not have cleared."}</p><p class="fine">Press Read to see.</p>`;
   const still = new Set((after.stored || []).map((f) => f.text));
   const gone = counted(before.stored).filter((f) => !still.has(f.text));
@@ -2328,16 +2620,16 @@ function engineBody(st) {
   const lead = r.noreply ? "No reply to the clear, but this is what's there now."
     : back.length ? "Cleared, but these came straight back, so their cause is still there."
     : "The engine ECU cleared its fault codes.";
-  return `<p class="lead">${esc(lead)}</p><h3>Gone</h3>${engList(gone, "stored")}` + engineCodes(after);
+  return from + `<p class="lead">${esc(lead)}</p><h3>Gone</h3>${engList(gone, "stored")}` + engineCodes(after);
 }
 
-function absLampOf(src, st) {
-  if (src === "check") return absLamp(st, "Not read");
+function absLampOf(src, st, idleWord = "Not read") {
+  if (src === "check") return dated(st, absLamp(st, idleWord));
   if (st.running) return ["check busy", "Clearing"];
   if (st.error || !st.result) return ["check", "No answer"];
   const cur = blockOf(st.result, "after", "current"), log = blockOf(st.result, "after", "logged");
-  if (!cur) return ["check", "Read again"];
-  return faultCount(cur) ? ["fail", "Current faults"] : faultCount(log) ? ["check", "Stored faults"] : ["pass", "No faults"];
+  if (!cur) return dated(st, ["check", "Read again"]);
+  return dated(st, faultCount(cur) ? ["fail", "Current faults"] : faultCount(log) ? ["check", "Stored faults"] : ["pass", "No faults"]);
 }
 // The ABS card shows whichever finished last: a check, or a clear.
 function absSource(chk, tools) {
@@ -2347,29 +2639,36 @@ function absSource(chk, tools) {
   if (clear && (clear.result || clear.error) && !(chk && chk.finished && chk.finished > (clear.finished || 0))) return ["clear", clear];
   return ["check", chk];
 }
+// The same, or the last one saved if there hasn't been one since the launcher started.
+function absNow(chk, tools) {
+  const [src, st] = absSource(chk, tools), l = lastOne("abs");
+  if (!l || !st || !idle(st)) return [src, st];
+  return [l.mode === "clear" ? "clear" : "check", orLast(st, l)];
+}
 function absBody(src, st) {
   if (fc.abs === "ask") return askBody("Clear the ABS codes?", ABS_JOBS.clear);
   if (!st) return "";
-  if (st.running) return working(st, "ABS unit", src === "clear" ? "It can take up to a minute to answer." : "Three tries take about 1:30.");
+  if (st.running) return working(st, "ABS unit", src === "clear" ? "Up to a minute." : "1:30 at most.");
   const r = st.result;
-  const more = '<p class="fine">Hints, the live view and the pump run are on the ABS check screen.</p>';
+  const from = fromNote(st, "Press Read");
   if (src === "check") {
     if (st.error) return `<p class="lead">${esc(st.error)}</p><p class="fine">Nothing was changed.</p>`;
     if (!r) return '<p class="note">Not read yet.</p>';
     if (r.blocked && r.blocked.length) return '<p class="lead">A request that isn\'t a read was blocked before it reached the cable. Nothing was changed.</p>';
-    if (!r.answered) return '<p class="lead">The ABS unit didn\'t answer. Nothing was changed.</p><p class="fine">It stops ' +
-      "answering once the vehicle has moved: turn the key off, then on, and try again.</p>";
-    return changesHtml(st.changes) + `<h3>Current faults</h3>${faultList(r.current)}<h3>Stored faults</h3>${faultList(r.logged)}` + more;
+    if (!r.answered) return '<p class="lead">The ABS unit didn\'t answer. Nothing was changed.</p>' +
+      "<p>Turn the key off, then on, and try again before driving.</p>";
+    return from + changesHtml(st.changes) + `<h3>Current faults</h3>${faultList(r.current)}<h3>Stored faults</h3>${faultList(r.logged)}` +
+      (faultCount(r.current) + faultCount(r.logged) ? '<p class="fine">Tap a fault for what to check.</p>' : "");
   }
   if (st.error || !r) return `<p class="lead">${esc(st.error || "It stopped before it finished.")}</p><p class="fine">Nothing was changed.</p>`;
   const after = blockOf(r, "after", "current"), afterLog = blockOf(r, "after", "logged");
   const lists = `<h3>Current faults now</h3>${faultList(after)}<h3>Stored faults now</h3>${faultList(afterLog)}`;
-  if (r.noreply) return '<p class="lead">The ABS unit didn\'t reply to the clear, so it may or may not have cleared.</p>' + lists;
+  if (r.noreply) return from + '<p class="lead">The ABS unit didn\'t reply to the clear, so it may or may not have cleared.</p>' + lists;
   if (!r.done) return `<p class="lead">The ABS unit refused the clear. Nothing was changed.</p><p class="fine">${esc(r.refused || "")}</p>` + lists;
   const back = [...codes(after)];
-  return `<p class="lead">${back.length ? "Cleared, but these came straight back, so their cause is still there."
+  return from + `<p class="lead">${back.length ? "Cleared, but these came straight back, so their cause is still there."
     : "The ABS unit cleared its fault memory."}</p>` + lists +
-    '<p class="fine">Turn the key off and on before driving. Some faults, like the pump ones, only come back once you drive off.</p>';
+    '<p class="fine">Turn the key off and on before driving, then read again after a short drive.</p>';
 }
 
 function fcButtons(card, busy) {
@@ -2379,12 +2678,11 @@ function fcButtons(card, busy) {
   return `<button type="button" class="btn" data-fc="${card}-read"${busy ? " disabled" : ""}>Read</button>` +
     `<button type="button" class="btn" data-fc="${card}-ask"${busy ? " disabled" : ""}>Clear codes</button>`;
 }
-function faultsLamp(eng, chk, tools) {
-  const [src, st] = absSource(chk, tools);
-  const lamps = [engineLamp(eng), st ? absLampOf(src, st) : ["", "Not read"]];
-  if (lamps.some(([c]) => c.includes("busy"))) return ["check busy", "Reading"];
-  const rank = (c) => ({ fail: 3, check: 2, pass: 1 }[c] || 0);
-  return lamps.reduce((a, b) => (rank(b[0]) > rank(a[0]) ? b : a));
+const RANK = (c) => ({ fail: 3, check: 2, pass: 1 }[c] || 0);
+const worst = (lamps) => lamps.reduce((a, b) => (RANK(b[0]) > RANK(a[0]) ? b : a));
+function faultsLamp(eng, src, abs) {
+  const lamps = [dated(eng, engineLamp(eng)), abs ? absLampOf(src, abs) : ["", "Not read"]];
+  return lamps.some(([c]) => c.includes("busy")) ? ["check busy", "Reading"] : worst(lamps);
 }
 
 let fcBusy = false;
@@ -2397,16 +2695,18 @@ async function fcTick() {
     fc.chain = false;
     if (!eng.error) return fcStart("/api/abscheck");
   }
-  const [src, abs] = absSource(chk, tools);
-  setLamp($("#fc-engine-lamp"), engineLamp(eng), "sm");
-  setLamp($("#fc-abs-lamp"), absLampOf(src, abs), "sm");
+  eng = orLast(eng, lastOne("engine"));
+  const [src, abs] = absNow(chk, tools);
+  setLamp($("#fc-engine-lamp"), engineLamp(eng), eng.from ? "sm was" : "sm");     // the note under it has the date
+  setLamp($("#fc-abs-lamp"), absLampOf(src, abs).slice(0, 2), abs.from ? "sm was" : "sm");
+  $("#fc-pre").hidden = !!((eng.result || eng.error) && (abs.result || abs.error)) || fcBusy;   // room for the lists
   $("#fc-engine-body").classList.toggle("ask", fc.engine === "ask");
   $("#fc-abs-body").classList.toggle("ask", fc.abs === "ask");
-  $("#fc-engine-body").innerHTML = engineBody(eng);
-  $("#fc-abs-body").innerHTML = absBody(src, abs);
+  put($("#fc-engine-body"), engineBody(eng));      // only when it changes, so a slow tap on a fault isn't lost
+  put($("#fc-abs-body"), absBody(src, abs));
   put($("#fc-engine-actions"), fcButtons("engine", fcBusy));
   put($("#fc-abs-actions"), fcButtons("abs", fcBusy));
-  reportButton("#fc-report", fcBusy || fc.chain ? null : latestSaved(eng, chk, tools));
+  reportButton("#fc-report", fcBusy || fc.chain ? null : latestSaved(eng, chk, tools, abs));
   const both = $("#fc-both");
   both.disabled = fcBusy || fc.chain;
   both.textContent = fcBusy || fc.chain ? "Reading…" : "Read both";
@@ -2421,6 +2721,7 @@ async function openFaults() {
   stopPolling();
   fc.engine = fc.abs = "list"; fc.chain = false;
   show("faults");
+  await recall();
   await fcTick();
   poll = setInterval(fcTick, 1000);
 }
@@ -2480,8 +2781,10 @@ function batteryVerdict(v) {
   return ["pass", "Good", `${x} V with the engine off.`];
 }
 const qc = { chain: null };
-function qcRow(title, lamp, text, fine, btn) {
-  return `<div class="qc-row"><h2>${esc(title)}</h2><span class="lamp ${lamp[0]}">${esc(lamp[1])}</span>` +
+function qcRow(title, lamp, text, fine, btn, st) {
+  const from = st && st.from;                  // before a restart: outlined, with the date
+  return `<div class="qc-row"><h2>${esc(title)}</h2><span class="lamp ${lamp[0]}${from ? " was" : ""}">${esc(lamp[1])}` +
+    `${from ? `<small>${esc(shortWhen(from))}</small>` : ""}</span>` +
     `<div><p>${esc(text)}</p>${fine ? `<p class="fine">${esc(fine)}</p>` : ""}</div>` +
     (btn ? `<button type="button" class="btn" data-qc="${btn[0]}">${esc(btn[1])}</button>` : "<span></span>") + "</div>";
 }
@@ -2494,6 +2797,8 @@ function renderQuick(eng, chk, ecu) {
   const run = $("#qc-run");
   run.disabled = busy;
   run.textContent = busy ? "Reading…" : eng && eng.result ? "Run again" : "Run it";
+  eng = orLast(eng, lastOne("engine"), "read");
+  chk = orLast(chk, lastOne("abs"), "read");
   reportButton("#qc-report", busy ? null : latestSaved(eng, chk));
   const er = eng && eng.result, block = er && (er.mode === "clear" ? er.after : er.faults);
   const v = er && er.mode === "read" ? er.vitals : null;
@@ -2503,18 +2808,19 @@ function renderQuick(eng, chk, ecu) {
   else if (block) {
     engText = faultSummary(counted(block.current).length, counted(block.stored).length) +
       (er.mode === "read" ? changesShort(eng.changes) : "");
-    engFine = counted([...(block.current || []), ...(block.stored || [])]).map((f) => f.text).slice(0, 4).join("; ");
+    engFine = counted([...(block.current || []), ...(block.stored || [])]).map((f) => tidy(f.text))
+      .filter((x, i, a) => a.indexOf(x) === i).slice(0, 4).join("; ");
   }
   const ar = chk && chk.result;
   let absText = "Not read yet.", absFine = "", absL = absLamp(chk, "Not read");
   if (qc.chain === "engine") absText = "Waiting for the engine ECU.";
-  else if (chk && chk.running) absText = "Waking the ABS unit. It can take a minute or more.";
+  else if (chk && chk.running) absText = "Waking the ABS unit, a minute or more.";
   else if (chk && chk.error) absText = chk.error;
   else if (ar && !ar.answered) absText = "The ABS unit didn't answer. Turn the key off and on, then run it again.";
   else if (ar) {
     absText = faultSummary(faultCount(ar.current), faultCount(ar.logged)) + changesShort(chk.changes);
     absFine = [...((ar.current && ar.current.faults) || []), ...((ar.logged && ar.logged.faults) || [])]
-      .map((f) => `${f.code} ${f.text}`).filter((x, i, a) => a.indexOf(x) === i).slice(0, 3).join("; ");
+      .map((f) => `${f.code} ${tidy(f.text)}`).filter((x, i, a) => a.indexOf(x) === i).slice(0, 3).join("; ");
   }
   const bat = v ? batteryVerdict(v) : eng && eng.running ? ["check busy", "Reading", "Reading…"] : ["", "Not read", "Read with the engine faults."];
   let cool = ["", "Not read"], coolText = "Read with the engine faults.";
@@ -2524,12 +2830,14 @@ function renderQuick(eng, chk, ecu) {
   }
   const s = ecu && ecu.saved && ecu.saved.info;
   const ecuText = s ? [s.config_tune, s.fuel_tune].filter(Boolean).join(", ") || "Read" : "Not read yet.";
-  put($("#qc-list"),
-    qcRow("Engine faults", eng && eng.running ? ["check busy", "Reading"] : engineLamp(eng), engText, engFine, ["faults", "Details"]) +
-    qcRow("ABS faults", chk && chk.running ? ["check busy", "Reading"] : absL, absText, absFine, ["abs", "Details"]) +
-    qcRow("Battery", bat, bat[2], v ? "As the engine ECU reads it, with the key on." : "", null) +
-    qcRow("Coolant", cool, coolText, "", null) +
-    qcRow("ECU", ecuLamp(ecu), ecuText, s && s.family ? FAMILY[s.family] || "" : "", ["ecu", "Details"]));
+  $("#qc-pre").hidden = !!(eng && eng.result && chk && chk.result) || busy;    // room for the results
+  const old = !busy && ((eng && eng.from) || (chk && chk.from));
+  put($("#qc-list"), (old ? '<p class="was-note">From the last check. Run it to see what\'s there now.</p>' : "") +
+    qcRow("Engine faults", eng && eng.running ? ["check busy", "Reading"] : engineLamp(eng), engText, engFine, ["faults", "Details"], eng) +
+    qcRow("ABS faults", chk && chk.running ? ["check busy", "Reading"] : absL, absText, absFine, ["abs", "Details"], chk) +
+    qcRow("Battery", bat, bat[2], "", null, v && eng) +
+    qcRow("Coolant", cool, coolText, "", null, v && eng) +
+    qcRow("ECU", ecuLamp(ecu), ecuText, "", ["ecu", "Details"]));
 }
 async function qcTick() {
   let eng, chk, ecu;
@@ -2547,6 +2855,7 @@ async function qcTick() {
 async function openQuick() {
   stopPolling();
   show("quick");
+  await recall();
   await qcTick();
   poll = setInterval(qcTick, 1000);
 }
@@ -2612,7 +2921,7 @@ function renderHistory() {
 }
 function renderReport() {
   const r = currentReport(), frame = $("#hist-frame");
-  const src = r ? `/api/history/${r.id}/report?v=${encodeURIComponent([r.updated, r.reg, r.mileage, r.noted].join("-"))}` : "";
+  const src = r ? `/api/history/${r.id}/report?v=${encodeURIComponent([r.updated, r.reg, r.mileage, r.noted].join("-"))}${isNight() ? "&night=1" : ""}` : "";
   if (frame.dataset.src !== src) {
     frame.dataset.src = src;
     if (src) frame.src = src; else frame.removeAttribute("src");
@@ -2683,7 +2992,7 @@ $("#hist-acts").addEventListener("click", async (ev) => {
 });
 $("#hist-reg-btn").addEventListener("click", async () => {
   const v = await keypad({ title: "Your reg", value: hist.vehicle.reg || "", mode: "reg",
-                           note: "Goes on every new report, and on any saved report that has no reg yet." });
+                           note: "Goes on new reports, and saved ones with no reg." });
   if (v === null) return;
   try { await api("/api/vehicle", "POST", { reg: v }); $("#hist-msg").textContent = ""; }
   catch (e) { $("#hist-msg").textContent = e.message; }
@@ -2699,9 +3008,7 @@ function setVehicle(v) {
   vehicle = v;
   const set = !!vehicle.model;
   $("#open-vehicle").classList.toggle("unset", !set);
-  $("#veh-name").textContent = !set ? "Not set yet" :
-    modelName() + (vehicle.aircon === true ? ", air con" : vehicle.aircon === false ? ", no air con" : "") +
-    (vehicle.revcounter === false ? ", no rev counter" : "");
+  $("#veh-name").textContent = set ? modelName() : "Not set yet";
 }
 function renderVehiclePanel() {
   document.querySelectorAll("[data-model]").forEach((b) =>
@@ -2741,7 +3048,7 @@ $("#vehicle .veh-rows").addEventListener("click", (ev) => {
 });
 $("#veh-reg-btn").addEventListener("click", async () => {
   const v = await keypad({ title: "Your reg", value: vehicle.reg || "", mode: "reg",
-                           note: "Goes on every new report, and on any saved report that has no reg yet." });
+                           note: "Goes on new reports, and saved ones with no reg." });
   if (v !== null) saveVehicle({ reg: v });
 });
 
@@ -2773,9 +3080,7 @@ async function openDrops() {
   const box = $("#drop-list");
   try {
     const d = await api("/api/dropouts");
-    box.innerHTML = d.drops.length ? d.drops.map(dropRow).join("") +
-        '<p class="note">The last 200 are kept. They\'re cleared with the tool logs, under Storage.</p>'
-      : '<p class="note">None yet.</p>';
+    box.innerHTML = d.drops.length ? d.drops.map(dropRow).join("") : '<p class="note">None yet.</p>';
   } catch (e) { box.innerHTML = `<p class="note">${esc(e.message)}</p>`; }
 }
 $("#open-drops").addEventListener("click", openDrops);
@@ -2783,11 +3088,11 @@ $("#open-drops").addEventListener("click", openDrops);
 /* ---- Storage: what the logs take up, and clearing them ---- */
 const store = { ask: null, busy: false, data: null };
 const STORE_ROWS = [
-  ["history", "Fault history", (g) => `${g.count} report${g.count === 1 ? "" : "s"}, with any PDFs made of them.`, "Delete all"],
-  ["drives", "Recorded drives", (g) => `${g.count} drive${g.count === 1 ? "" : "s"} recorded from the gauges` +
-    (g.diagnostic ? `, ${g.diagnostic} with diagnostic data for testing.` : "."), "Delete all"],
-  ["logs", "Tool logs", () => "What openhood and the Dashboard printed, and the list of lost connections. One over 5 MB starts afresh by itself.", "Clear"],
-  ["d2logs", "Dashboard raw logs", () => "Every message the Dashboard sent and got, kept by discovery2-diag.", "Clear"],
+  ["history", "Fault history", (g) => `${g.count} report${g.count === 1 ? " and its PDF" : "s and their PDFs"}.`, "Delete all"],
+  ["drives", "Recorded drives", (g) => `${g.count} drive${g.count === 1 ? "" : "s"}` +
+    (g.diagnostic ? `, ${g.diagnostic} with diagnostic data.` : "."), "Delete all"],
+  ["logs", "Tool logs", () => "From openhood and the Dashboard, and the lost connections.", "Clear"],
+  ["d2logs", "Dashboard raw logs", () => "Every message the Dashboard sent and got.", "Clear"],
 ];
 function size(n) {
   if (n < 1024) return `${n} B`;
@@ -2885,7 +3190,7 @@ $("#kp-cancel").addEventListener("click", () => kpClose(null));
 $("#kp-clear").addEventListener("click", () => { if (kp) { kp.value = ""; kpShow(); } });
 $("#kp-done").addEventListener("click", () => kpClose(kp ? kp.value.trim() : null));
 document.addEventListener("keydown", (ev) => {   // a USB keyboard works too
-  if (ev.key === "Escape" && !kp) return closeRecPickers();
+  if (ev.key === "Escape" && !kp) { closeSheet(); return closeRecPickers(); }
   if (!kp) return;
   const k = ev.key.length === 1 ? ev.key.toUpperCase() : ev.key;
   if (k === "Escape") kpClose(null);
@@ -2898,22 +3203,14 @@ document.addEventListener("keydown", (ev) => {   // a USB keyboard works too
 });
 
 const OUTPUT_TESTS = [
-  { cmd: "fuel_pump", name: "Fuel pump", look: "Listen at the fuel tank: the pump should run for a few seconds, and the battery dips a little. Silence points to the fuel pump relay, its fuse, the wiring or the pump." },
-  { cmd: "glow_plugs", name: "Glow plugs", look: "The battery should dip while the glow plugs draw current. Little or no dip points to the glow plug relay, its fuse, or the plugs themselves." },
+  { cmd: "fuel_pump", name: "Fuel pump", look: "Listen at the fuel tank for a few seconds. Silence points to the pump's relay, fuse or wiring, or the pump." },
+  { cmd: "glow_plugs", name: "Glow plugs", look: "The battery should dip. If it hardly does, check the glow plug relay, its fuse and the plugs." },
   { cmd: "mil_lamp", name: "Warning lamp", look: "The engine warning lamp on the dash should light." },
   { cmd: "rev_counter", name: "Rev counter", look: "The rev counter needle should sweep." },
   { cmd: "temp_gauge", name: "Temp gauge", look: "The temperature gauge needle should move." },
 ];
-const INJ_LOOK = "Listen at the cylinder head, or put a long screwdriver to the injector: it should click once. " +
-  "No click on one cylinder: check its wiring and the red plug on the ECU for oil, then swap the injector with a neighbour and see if the fault follows it.";
-const BENCH_INTRO = {
-  engine: "<p class=\"lead\">These switch real things on.</p><p>Each test runs once, for a few seconds, and only " +
-    "if the engine ECU reads the engine as stopped. Nothing is changed in the ECU's memory.</p><p class=\"fine\">" +
-    "The commands were captured from the factory tool on a Discovery 2 Td5. The injector clicks and the warning lamp " +
-    "work on a 1999 Defender too, and the others haven't been tried on one yet. If the ECU refuses one, nothing " +
-    "happens.</p>",
-  abs: "",
-};
+const INJ_LOOK = "Listen at the cylinder head: it should click once. No click? Check its wiring, and the red plug on the ECU for oil.";
+const BENCH_INTRO = "<p class=\"lead\">These switch real things on.</p><p>Each runs once, for a few seconds, and only with the engine stopped.</p>";
 const bench = { key: null, picked: null, powerAt: null };
 function benchTitle(st, who) {
   if (!st) return "";
@@ -2969,7 +3266,7 @@ function renderOutputs(st) {
   const note = $("#ot-note");
   note.classList.toggle("warn", !!st.error);
   if (st.error) {
-    put(note, `<p class="lead">${esc(st.error)}</p><p>Nothing was changed. Check the ignition is on and the cable is in, then connect again.</p>`);
+    put(note, `<p class="lead">${esc(st.error)}</p><p>Nothing was changed. Is the ignition on and the cable in? Then connect again.</p>`);
     return;
   }
   const picked = st.busy || bench.picked;
@@ -2977,11 +3274,11 @@ function renderOutputs(st) {
   if (picked && (st.busy || r)) {
     const t = OUTPUT_TESTS.find((x) => x.cmd === picked);
     const name = t ? t.name : `Injector ${picked.slice(-1)}`;
-    const why = r && r.refused === "running" ? "<p>The engine ECU read the engine as running, so nothing was sent. Stop the engine and leave the key on.</p>" : "";
+    const why = r && r.refused === "running" ? "<p>Nothing was sent, as the engine is running. Stop it and leave the key on.</p>" : "";
     const ask = st.busy ? "" : t ? askWorked(r, "Did it work?", "It worked", "It didn't work") : askWorked(r, "Did it click?", "It clicked", "No click");
     put(note, `<p class="lead">${esc(name)}${st.busy === picked ? ": running" : ""}</p>${why}${ask}<p>${esc(t ? t.look : INJ_LOOK)}</p>`);
   } else {
-    put(note, BENCH_INTRO.engine);
+    put(note, BENCH_INTRO);
   }
 }
 
@@ -3004,8 +3301,8 @@ function renderBleed(st) {
   conn.className = "btn " + (st.running ? "" : "primary");
   setLamp($("#bl-lamp"), st.running ? benchLamp(st) : ["", "Not connected"], "sm");
   const s = st.ready ? st.status || {} : null;
-  $("#bl-read").textContent = s ? (s.still ? "All four wheels read still." : s.speeds ? "A wheel isn't reading still: the bleeds won't run." : "No wheel speed reading.")
-    : benchTitle(st, "ABS unit") || "Connect first. The ABS unit can take a minute or more to wake.";
+  $("#bl-read").textContent = s ? (s.still ? "All four wheels read still." : s.speeds ? "A wheel isn't still: the bleeds won't run." : "No wheel speed reading.")
+    : benchTitle(st, "ABS unit") || "Connect first. It can take a minute or more.";
   const can = st.ready && !st.busy;
   if (st.busy === "power_bleed") {
     bench.powerAt = bench.powerAt || Date.now();
@@ -3014,20 +3311,18 @@ function renderBleed(st) {
     put($("#bl-power"), '<button type="button" class="btn danger solid" data-bl="power_stop">Stop</button>');
   } else {
     bench.powerAt = null;
-    $("#bl-power-note").textContent = "Runs the pump for up to 10 seconds. Stop ends it sooner.";
+    $("#bl-power-note").textContent = "Runs the pump for up to 10 seconds.";
     put($("#bl-power"), `<button type="button" class="btn primary" data-bl="power_bleed"${can ? "" : " disabled"}>Power bleed</button>`);
   }
   $("#bl-mod-note").textContent = st.busy === "modulator_bleed" ? `Step ${st.step || 1} of 4…`
-    : "Four valve steps, 2.3 seconds apart, about 7 seconds.";
+    : "Four valve steps, about 7 seconds.";
   put($("#bl-mod"), `<button type="button" class="btn primary" data-bl="modulator_bleed"${can ? "" : " disabled"}>Modulator bleed</button>`);
   const note = $("#bl-note");
   const lines = (st.results || []).slice(-4).reverse().map((r) => `<p>${clock(r.t || 0)} ${esc(bleedLine(r))}</p>`).join("");
   note.classList.toggle("warn", !!st.error);
   put(note, st.error
     ? `<p class="lead">${esc(st.error)}</p><p>Turn the key off and on, wait a moment, and connect again.</p>`
-    : lines || '<p class="fine">The power bleed and modulator bleed are the factory tool\'s commands, captured from a ' +
-      "Discovery 2's Wabco unit. A Defender's unit is the same family, but they aren't confirmed on one yet: if the " +
-      "unit refuses one, nothing happens. Each only runs with all four wheels reading still.</p>");
+    : lines || "<p>Not confirmed on a Defender yet. If the unit refuses one, nothing happens.</p>");
 }
 async function benchTick() {
   if (!bench.key) return;
@@ -3080,13 +3375,12 @@ $("#open-outputs").addEventListener("click", () => openBench("engine"));
 $("#open-bleed").addEventListener("click", () => openBench("abs"));
 $("#open-pump").addEventListener("click", () => openAbsJob("pump"));
 
-function quickLamp(eng, chk) {
+function quickLamp(eng, src, abs) {
   const er = eng && eng.result;
   if (!er || er.mode !== "read" || !er.vitals) return ["", "Not run"];
-  if (eng.running || (chk && chk.running)) return ["check busy", "Running"];
-  const rank = (c) => ({ fail: 3, check: 2, pass: 1 }[c] || 0);
-  const worst = [engineLamp(eng), absLamp(chk), batteryVerdict(er.vitals)].reduce((a, b) => (rank(b[0]) > rank(a[0]) ? b : a));
-  return worst[0] === "pass" ? ["pass", "All good"] : [worst[0], worst[0] === "fail" ? "Faults" : "Check"];
+  if (eng.running || (abs && abs.running)) return ["check busy", "Running"];
+  const w = worst([engineLamp(eng), abs ? absLampOf(src, abs) : ["", ""], batteryVerdict(er.vitals)])[0];
+  return dated(eng, w === "pass" ? ["pass", "All good"] : [w, w === "fail" ? "Faults" : "Check"]);
 }
 
 /* ---- wiring ---- */
