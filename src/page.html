@@ -361,6 +361,14 @@
   .ot span { font-size:12.5px; line-height:1.25; color:var(--muted); }
   .ot.done { border-color:var(--go); }
   .ot.no { border-color:var(--amber); }
+  .ot.bad { border-color:var(--stop); }
+  .worked { margin:0 0 8px; padding:8px 10px; border-radius:10px; background:var(--alloy); }
+  .worked b { display:block; margin-bottom:6px; font-size:15px; }
+  .worked div { display:flex; gap:8px; }
+  .worked .btn { flex:1; min-height:46px; padding:0 8px; background:var(--paper); }
+  .worked .btn[aria-pressed="true"] { background:var(--bronze); border-color:var(--bronze); color:#fff; }
+  .worked p, .bench-note .worked p { margin:6px 0 0; font-size:13px; color:var(--muted); }
+  .verdict .worked { max-width:420px; margin:8px 0; }
   .ot.running { background:var(--amber-wash); border-color:var(--amber); }
   .ot:disabled { opacity:.5; }
   .ot-inj .ot { align-items:center; text-align:center; padding:6px; }
@@ -827,7 +835,7 @@
       <div class="card hist-view">
         <div class="hist-frame">
           <iframe id="hist-frame" title="Fault report" hidden></iframe>
-          <p class="note" id="hist-empty">Every engine and ABS read and clear is saved here by itself. Reads within 15 minutes of each other go in one report.</p>
+          <p class="note" id="hist-empty">Every engine and ABS read and clear is saved here by itself, and so are the output tests and the ABS pump run. Jobs within 15 minutes of each other go in one report.</p>
         </div>
         <div class="hist-acts" id="hist-acts"></div>
         <p class="note hist-msg" id="hist-msg" role="status"></p>
@@ -1406,9 +1414,10 @@ function changesShort(ch) {
 }
 
 const ABS_HINTS = {
-  pump: "Pump: check the ABS pump fuse and relay first, as they're cheap. If they're fine, the pump motor itself is " +
-        "sticking. It's part of the modulator, and owners with this code report the ABS, traction control " +
-        "and red brake lights.",
+  pump: "Pump: press Run pump and listen. If you don't hear it, check the ABS pump fuse and relay first, as they're cheap. If you " +
+        "do, the fuse, relay and motor work, so check the pump's plug, its earth and the voltage at the pump while it " +
+        "runs. If those are good, the motor is sticking: it's part of the modulator. Owners with this code report " +
+        "the ABS, traction control and red brake lights.",
   shuttle: "Shuttle valve: the switch on the modulator or its plug is the usual cause. The switch is sold on its own " +
            "(Wabco SWO500030, same part on Defender and Discovery 2). Check the ABS unit's earth as well.",
   engine: "Engine signal: the ABS unit gets throttle data from the engine ECU over one wire. Check that wire and " +
@@ -1507,12 +1516,32 @@ const ABS_JOBS = {
       "It asks the ABS unit to run its pump once, for about two seconds. Listen under the bonnet.",
       "If the pump is still running 10 seconds after this says it's done, turn the key off.",
     ],
-    fine: "The command was captured from the factory tool on a Discovery 2's Wabco unit. It isn't confirmed on a " +
-      "Defender's unit yet, which may refuse it: that changes nothing. It's only sent if the wheel speeds show " +
-      "the vehicle standing still.",
+    fine: "The command was captured from the factory tool on a Discovery 2's Wabco unit, and has run the pump on a " +
+      "1999 Defender. If a unit refuses it, nothing changes. It's only sent if the wheel speeds show the vehicle " +
+      "standing still.",
   },
 };
 let absJob = null;   // "clear" or "pump" while its screen is open
+
+/* ---- did a test work? The answer goes in its History report ---- */
+// A test the unit accepted may still not have done anything, so the screen asks what was heard or seen.
+function askWorked(r, question, yes, no) {
+  if (!r || !r.saved || !(r.done || r.noreply)) return "";
+  const btn = (v, label) => `<button type="button" class="btn" data-worked="${v}" data-id="${esc(r.saved.id)}" ` +
+    `data-seq="${r.saved.seq}" aria-pressed="${r.worked === v}">${label}</button>`;
+  return `<div class="worked"><b>${question}</b><div>${btn(true, yes)}${btn(false, no)}</div>` +
+    `<p>${r.worked === null || r.worked === undefined ? "Your answer goes in the History report." : "Saved in the History report."}</p></div>`;
+}
+async function sayWorked(b) {
+  await api(`/api/history/${b.dataset.id}/test`, "POST", { seq: Number(b.dataset.seq), worked: b.dataset.worked === "true" });
+}
+// The screens that poll set their buttons again every second. Only when they've changed, or a tap
+// that's down at that moment is lost with the button it was on.
+function put(el, h) {
+  if (el.shownHtml === h) return;
+  el.shownHtml = h;
+  el.innerHTML = h;
+}
 
 function blockOf(res, when, which) {
   const b = res && res[when];
@@ -1566,7 +1595,7 @@ function renderAbsJob(st) {
           '<p class="fine">Run the ABS check to see.</p>' + lists
         : '<p class="lead">The ABS unit didn\'t reply to the pump command, so it may or may not have run.</p><ul>' +
           "<li>Listen: if the pump is still running 10 seconds after this, turn the key off.</li>" +
-          "<li>Run the ABS check before trying again.</li></ul>" + lists;
+          "<li>Run the ABS check before trying again.</li></ul>" + pumpAsk(r) + lists;
     } else if (absJob === "clear") {
       if (r.done) {
         const stayed = [...codes(after)];
@@ -1586,11 +1615,16 @@ function renderAbsJob(st) {
         '<p class="fine">Park, handbrake on, and try again. Nothing was changed.</p>';
     } else if (r.done) {
       cls = "pass"; word = "Sent";
-      body = '<p class="lead">The ABS unit accepted the pump run. Did you hear the pump?</p><ul>' +
-        "<li><b>Heard it:</b> the pump motor, its relay and fuse work. Clear the codes and drive off gently: if 01-05 " +
-        "comes back, the pump is sticking under load.</li>" +
-        "<li><b>Didn't hear it:</b> check the ABS pump fuse and relay. If they're fine, the motor is seized or its wiring is broken.</li>" +
-        "<li><b>Still running after 10 seconds:</b> turn the key off.</li></ul>" + lists;
+      if (r.worked === true) word = "Heard";
+      if (r.worked === false) { cls = "fail"; word = "Not heard"; }
+      const heard = "The pump motor, its relay and fuse work. Clear the codes and drive off gently. If 01-05 comes back, " +
+        "the pump is struggling: check its plug and earth, and measure the voltage at the pump during a pump run. Well " +
+        "below the battery's voltage points to the wiring or the earth, and close to it points to the pump.";
+      const silent = "Check the ABS pump fuse and relay. If they're fine, the motor is seized or its wiring is broken.";
+      body = '<p class="lead">The ABS unit accepted the pump run.</p>' + pumpAsk(r) +
+        "<p><b>Still running after 10 seconds?</b> Turn the key off.</p>" +
+        (r.worked === true ? `<p>${heard}</p>` : r.worked === false ? `<p>${silent}</p>`
+          : `<ul><li><b>Heard it:</b> ${heard}</li><li><b>Didn't hear it:</b> ${silent}</li></ul>`) + lists;
     } else {
       cls = "check"; word = "Refused";
       body = `<p class="lead">The ABS unit refused the pump run, so nothing was run.</p><p class="fine">${esc(r.refused || "")}. ` +
@@ -1604,6 +1638,14 @@ function renderAbsJob(st) {
   }
   $("#abstool-body").innerHTML = `<div class="verdict"><span class="lamp ${cls}">${esc(word)}</span><div class="body">${body}</div></div>`;
 }
+
+const pumpAsk = (r) => askWorked(r, "Did you hear the pump?", "Heard it", "Didn't hear it");
+$("#abstool-body").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("[data-worked]");
+  if (!b) return;
+  try { await sayWorked(b); renderAbsJob(await api("/api/abstools")); }
+  catch (e) { message("Couldn't save that", e.message, e.log, openAbs); }
+});
 
 async function runAbsJob() {
   stopPolling();
@@ -2082,7 +2124,7 @@ function renderRec(g) {
   b.classList.toggle("diag", !!(r && r.diagnostic));
   if (!r) b.textContent = "Record";
   else b.innerHTML = `<span>Stop ${clock(r.seconds)}</span>` + (r.diagnostic ? "<small>Diagnostic data</small>" : "");
-  b.disabled = recBusy || (!r && g.tool !== "ready");
+  b.disabled = recBusy || (!r && !(g.tool === "ready" && g.status === "connected"));   // or the file is empty
   const m = $("#g-mark");
   m.hidden = !r;
   if (r) m.textContent = Date.now() - markedAt < 2500 ? `Marked ${r.marks}` : r.marks ? `Mark (${r.marks})` : "Mark";
@@ -2205,13 +2247,18 @@ const ENGINE_CLEAR = {
 const counted = (items) => (items || []).filter((f) => !(f.kind === "aircon" && vehicle.aircon === false));
 function engList(items, cls) {
   if (!items || !items.length) return "<p>None.</p>";
-  return '<ul class="faults eng">' + items.map((f) => `<li class="${cls}"><span>${esc(f.text)}</span></li>`).join("") + "</ul>";
+  return '<ul class="faults eng">' + items.map((f) => `<li class="${cls}">` +
+    (f.num ? `<span class="code">${esc(f.num)}</span>` : "") + `<span>${esc(f.text)}</span></li>`).join("") + "</ul>";
 }
+const FUEL_PUMP_HINT = "Fuel pump drive: an open circuit between the engine ECU and the fuel pump relay's coil. Check " +
+  "the relay, its socket and wiring, and any aftermarket immobiliser wired in. Fuel pump, under Output tests, shows if the " +
+  "ECU can switch it. Current with the engine running? The pump may be getting its power another way.";
 // The fault list in the cards: the air con loads and the bits with no name each get one grey line.
 function engineCodes(b) {
   if (!b) return "<p>Not read.</p>";
   const cur = b.current || [], sto = b.stored || [];
   let h = `<h3>Current faults</h3>${engList(counted(cur), "")}<h3>Stored faults</h3>${engList(counted(sto), "stored")}`;
+  if ([...cur, ...sto].some((f) => f.kind === "fuelpump")) h += `<p class="hint">${esc(FUEL_PUMP_HINT)}</p>`;
   const ac = [...new Set([...cur, ...sto].filter((f) => f.kind === "aircon").map((f) => f.text))];
   if (ac.length && vehicle.aircon === false) {
     const where = [cur.some((f) => f.kind === "aircon") && "current", sto.some((f) => f.kind === "aircon") && "stored"]
@@ -2223,8 +2270,11 @@ function engineCodes(b) {
       "Choose Not fitted under Your vehicle, on Home, and they won't count.</p>";
   }
   if (b.unnamed && b.unnamed.length)
-    h += `<p class="fine">Set bits with no name: ${esc(b.unnamed.map((f) => f.text).join("; "))}. ` +
+    h += `<p class="fine">Set bits with no name: ${esc(b.unnamed.map((f) => (f.num ? `${f.num} (${f.text})` : f.text)).join("; "))}. ` +
       "Nanocom shows these as invalid codes.</p>";
+  if ([...cur, ...sto].some((f) => f.num))
+    h += '<p class="fine">Numbers are in Nanocom\'s format, so you can search forums for them. A fault has one number ' +
+      "when it's current and another when it's stored.</p>";
   return h;
 }
 function engineLamp(st) {
@@ -2354,8 +2404,8 @@ async function fcTick() {
   $("#fc-abs-body").classList.toggle("ask", fc.abs === "ask");
   $("#fc-engine-body").innerHTML = engineBody(eng);
   $("#fc-abs-body").innerHTML = absBody(src, abs);
-  $("#fc-engine-actions").innerHTML = fcButtons("engine", fcBusy);
-  $("#fc-abs-actions").innerHTML = fcButtons("abs", fcBusy);
+  put($("#fc-engine-actions"), fcButtons("engine", fcBusy));
+  put($("#fc-abs-actions"), fcButtons("abs", fcBusy));
   reportButton("#fc-report", fcBusy || fc.chain ? null : latestSaved(eng, chk, tools));
   const both = $("#fc-both");
   both.disabled = fcBusy || fc.chain;
@@ -2403,7 +2453,7 @@ function pumpLamp(t) {
   if (t.running) return ["check busy", "Running"];
   const r = t.result;
   if (!r || t.error) return t.error ? ["check", "No answer"] : ["", "Not run"];
-  if (r.done) return ["pass", "Sent"];
+  if (r.done) return r.worked === true ? ["pass", "Heard"] : r.worked === false ? ["fail", "Not heard"] : ["pass", "Sent"];
   if (r.refused === "standstill") return ["check", "Not run"];
   return ["check", r.noreply ? "No reply" : "Refused"];
 }
@@ -2474,12 +2524,12 @@ function renderQuick(eng, chk, ecu) {
   }
   const s = ecu && ecu.saved && ecu.saved.info;
   const ecuText = s ? [s.config_tune, s.fuel_tune].filter(Boolean).join(", ") || "Read" : "Not read yet.";
-  $("#qc-list").innerHTML =
+  put($("#qc-list"),
     qcRow("Engine faults", eng && eng.running ? ["check busy", "Reading"] : engineLamp(eng), engText, engFine, ["faults", "Details"]) +
     qcRow("ABS faults", chk && chk.running ? ["check busy", "Reading"] : absL, absText, absFine, ["abs", "Details"]) +
     qcRow("Battery", bat, bat[2], v ? "As the engine ECU reads it, with the key on." : "", null) +
     qcRow("Coolant", cool, coolText, "", null) +
-    qcRow("ECU", ecuLamp(ecu), ecuText, s && s.family ? FAMILY[s.family] || "" : "", ["ecu", "Details"]);
+    qcRow("ECU", ecuLamp(ecu), ecuText, s && s.family ? FAMILY[s.family] || "" : "", ["ecu", "Details"]));
 }
 async function qcTick() {
   let eng, chk, ecu;
@@ -2508,7 +2558,7 @@ async function runQuick() {
 }
 
 /* ---- benches: output tests on the engine ECU, and the ABS bleed ---- */
-/* ---- History: every fault read and clear, saved as reports ---- */
+/* ---- History: every fault read, clear and test, saved as reports ---- */
 // The Pi saves them by itself; this screen lists them, shows one, and makes PDFs and USB copies.
 const hist = { id: null, list: [], vehicle: { reg: "" }, ask: false, busy: false };
 function latestSaved(...states) {
@@ -2533,13 +2583,18 @@ function unitText(name, u) {
 function histDot(r) {
   const us = [r.engine, r.abs].filter(Boolean);
   if (us.some((u) => u.current)) return "fail";
-  if (us.some((u) => u.stored)) return "check";
+  if (us.some((u) => u.stored) || (r.tests && r.tests.failed)) return "check";
   return us.length ? "pass" : "";
+}
+function testsText(t) {
+  if (!t) return "";
+  return "Tests: " + [t.worked && `${t.worked} worked`, t.failed && `${t.failed} didn't`, t.unknown && `${t.unknown} not noted`]
+    .filter(Boolean).join(", ");
 }
 function histItem(r) {
   const who = [r.reg, r.mileage !== null && r.mileage !== undefined && `${r.mileage.toLocaleString("en-GB")} miles`]
     .filter(Boolean).join(", ") || "No reg";
-  const what = [unitText("Engine", r.engine), unitText("ABS", r.abs)].filter(Boolean).join(". ") +
+  const what = [unitText("Engine", r.engine), unitText("ABS", r.abs), testsText(r.tests)].filter(Boolean).join(". ") +
     (r.jobs.some((k) => k.endsWith("_clear")) ? ". Cleared" : "");
   return `<li><button type="button" class="hist-item" data-hist="${esc(r.id)}" aria-current="${r.id === hist.id}">` +
     `<span class="dot ${histDot(r)}"></span><span><b>${esc(fmtWhen(r.started))}</b><span>${esc(who)}</span>` +
@@ -2557,7 +2612,7 @@ function renderHistory() {
 }
 function renderReport() {
   const r = currentReport(), frame = $("#hist-frame");
-  const src = r ? `/api/history/${r.id}/report?v=${encodeURIComponent([r.updated, r.reg, r.mileage].join("-"))}` : "";
+  const src = r ? `/api/history/${r.id}/report?v=${encodeURIComponent([r.updated, r.reg, r.mileage, r.noted].join("-"))}` : "";
   if (frame.dataset.src !== src) {
     frame.dataset.src = src;
     if (src) frame.src = src; else frame.removeAttribute("src");
@@ -2854,8 +2909,9 @@ const INJ_LOOK = "Listen at the cylinder head, or put a long screwdriver to the 
 const BENCH_INTRO = {
   engine: "<p class=\"lead\">These switch real things on.</p><p>Each test runs once, for a few seconds, and only " +
     "if the engine ECU reads the engine as stopped. Nothing is changed in the ECU's memory.</p><p class=\"fine\">" +
-    "The commands were captured from the factory tool on a Discovery 2 Td5. They aren't confirmed on a Defender " +
-    "yet: if the ECU refuses one, nothing happens.</p>",
+    "The commands were captured from the factory tool on a Discovery 2 Td5. The injector clicks and the warning lamp " +
+    "work on a 1999 Defender too, and the others haven't been tried on one yet. If the ECU refuses one, nothing " +
+    "happens.</p>",
   abs: "",
 };
 const bench = { key: null, picked: null, powerAt: null };
@@ -2880,8 +2936,15 @@ function outputLine(r) {
   if (r.refused) return ["no", "The ECU refused it"];
   if (r.noreply) return ["no", "No reply: it may have run"];
   const v = r.volts || [], b = r.before && r.before.volts;
-  if (v.length && b) return ["done", `Ran. Battery ${b.toFixed(1)} V, lowest ${Math.min(...v).toFixed(1)} V`];
-  return ["done", "Ran"];
+  const [cls, word] = r.worked === true ? ["done", "Worked"] : r.worked === false ? ["bad", "Didn't work"] : ["done", "Ran"];
+  if (v.length && b) return [cls, `${word}. Battery ${b.toFixed(1)} V, lowest ${Math.min(...v).toFixed(1)} V`];
+  return [cls, word];
+}
+// The ECU only says it sent the click: whether the injector clicked is for whoever's listening.
+function clickLine(r) {
+  if (!r) return "";
+  if (!r.done) return r.noreply ? "No reply" : "Not run";
+  return r.worked === true ? "Clicked" : r.worked === false ? "No click" : "Sent";
 }
 function renderOutputs(st) {
   const conn = $("#ot-conn");
@@ -2898,15 +2961,15 @@ function renderOutputs(st) {
     const now = st.busy === cmd ? " running" : "";
     return `<button type="button" class="ot ${cls}${now}" data-ot="${cmd}"${can ? "" : " disabled"}>` +
       `<b>${esc(name)}</b>${small ? "" : `<span>${esc(st.busy === cmd ? "Running…" : line)}</span>`}` +
-      (small ? `<span>${esc(st.busy === cmd ? "Clicking" : r ? (r.done ? "Clicked" : "Not run") : "")}</span>` : "") + "</button>";
+      (small ? `<span>${esc(st.busy === cmd ? "Sending" : clickLine(r))}</span>` : "") + "</button>";
   };
-  $("#ot-tests").innerHTML = OUTPUT_TESTS.filter((t) => t.cmd !== "rev_counter" || vehicle.revcounter !== false)
-    .map((t) => btn(t.cmd, t.name)).join("");
-  $("#ot-inj").innerHTML = [1, 2, 3, 4, 5].map((n) => btn(`injector_${n}`, `Cyl ${n}`, true)).join("");
+  put($("#ot-tests"), OUTPUT_TESTS.filter((t) => t.cmd !== "rev_counter" || vehicle.revcounter !== false)
+    .map((t) => btn(t.cmd, t.name)).join(""));
+  put($("#ot-inj"), [1, 2, 3, 4, 5].map((n) => btn(`injector_${n}`, `Cyl ${n}`, true)).join(""));
   const note = $("#ot-note");
   note.classList.toggle("warn", !!st.error);
   if (st.error) {
-    note.innerHTML = `<p class="lead">${esc(st.error)}</p><p>Nothing was changed. Check the ignition is on and the cable is in, then connect again.</p>`;
+    put(note, `<p class="lead">${esc(st.error)}</p><p>Nothing was changed. Check the ignition is on and the cable is in, then connect again.</p>`);
     return;
   }
   const picked = st.busy || bench.picked;
@@ -2915,9 +2978,10 @@ function renderOutputs(st) {
     const t = OUTPUT_TESTS.find((x) => x.cmd === picked);
     const name = t ? t.name : `Injector ${picked.slice(-1)}`;
     const why = r && r.refused === "running" ? "<p>The engine ECU read the engine as running, so nothing was sent. Stop the engine and leave the key on.</p>" : "";
-    note.innerHTML = `<p class="lead">${esc(name)}${st.busy === picked ? ": running" : ""}</p>${why}<p>${esc(t ? t.look : INJ_LOOK)}</p>`;
+    const ask = st.busy ? "" : t ? askWorked(r, "Did it work?", "It worked", "It didn't work") : askWorked(r, "Did it click?", "It clicked", "No click");
+    put(note, `<p class="lead">${esc(name)}${st.busy === picked ? ": running" : ""}</p>${why}${ask}<p>${esc(t ? t.look : INJ_LOOK)}</p>`);
   } else {
-    note.innerHTML = BENCH_INTRO.engine;
+    put(note, BENCH_INTRO.engine);
   }
 }
 
@@ -2947,23 +3011,23 @@ function renderBleed(st) {
     bench.powerAt = bench.powerAt || Date.now();
     const left = Math.max(0, 10 - Math.floor((Date.now() - bench.powerAt) / 1000));
     $("#bl-power-note").textContent = `Pump running, ${left} s left. Close the nipple when it stops.`;
-    $("#bl-power").innerHTML = '<button type="button" class="btn danger solid" data-bl="power_stop">Stop</button>';
+    put($("#bl-power"), '<button type="button" class="btn danger solid" data-bl="power_stop">Stop</button>');
   } else {
     bench.powerAt = null;
     $("#bl-power-note").textContent = "Runs the pump for up to 10 seconds. Stop ends it sooner.";
-    $("#bl-power").innerHTML = `<button type="button" class="btn primary" data-bl="power_bleed"${can ? "" : " disabled"}>Power bleed</button>`;
+    put($("#bl-power"), `<button type="button" class="btn primary" data-bl="power_bleed"${can ? "" : " disabled"}>Power bleed</button>`);
   }
   $("#bl-mod-note").textContent = st.busy === "modulator_bleed" ? `Step ${st.step || 1} of 4…`
     : "Four valve steps, 2.3 seconds apart, about 7 seconds.";
-  $("#bl-mod").innerHTML = `<button type="button" class="btn primary" data-bl="modulator_bleed"${can ? "" : " disabled"}>Modulator bleed</button>`;
+  put($("#bl-mod"), `<button type="button" class="btn primary" data-bl="modulator_bleed"${can ? "" : " disabled"}>Modulator bleed</button>`);
   const note = $("#bl-note");
   const lines = (st.results || []).slice(-4).reverse().map((r) => `<p>${clock(r.t || 0)} ${esc(bleedLine(r))}</p>`).join("");
   note.classList.toggle("warn", !!st.error);
-  note.innerHTML = st.error
+  put(note, st.error
     ? `<p class="lead">${esc(st.error)}</p><p>Turn the key off and on, wait a moment, and connect again.</p>`
     : lines || '<p class="fine">The power bleed and modulator bleed are the factory tool\'s commands, captured from a ' +
       "Discovery 2's Wabco unit. A Defender's unit is the same family, but they aren't confirmed on one yet: if the " +
-      "unit refuses one, nothing happens. Each only runs with all four wheels reading still.</p>";
+      "unit refuses one, nothing happens. Each only runs with all four wheels reading still.</p>");
 }
 async function benchTick() {
   if (!bench.key) return;
@@ -2976,7 +3040,7 @@ async function benchPost(path) {
   catch (e) {
     const note = $(bench.key === "engine" ? "#ot-note" : "#bl-note");
     note.classList.add("warn");
-    note.innerHTML = `<p class="lead">${esc(e.message)}</p>`;
+    put(note, `<p class="lead">${esc(e.message)}</p>`);
   }
 }
 async function openBench(key) {
@@ -2988,7 +3052,13 @@ async function openBench(key) {
 }
 $("#ot-conn").addEventListener("click", () => benchPost($("#ot-conn").textContent === "Connect" ? "connect" : "disconnect"));
 $("#bl-conn").addEventListener("click", () => benchPost($("#bl-conn").textContent === "Connect" ? "connect" : "disconnect"));
-$("#outputs").addEventListener("click", (ev) => {
+$("#outputs").addEventListener("click", async (ev) => {
+  const w = ev.target.closest("[data-worked]");
+  if (w) {
+    try { await sayWorked(w); await benchTick(); }
+    catch (e) { message("Couldn't save that", e.message, e.log, () => openBench("engine")); }
+    return;
+  }
   const b = ev.target.closest("[data-ot]");
   if (!b || b.disabled) return;
   bench.picked = b.dataset.ot;

@@ -71,6 +71,8 @@
   let brightness = 100;
   const history = copy(R.history);
   let gaugesFrom = null, rec = null, lastRec = null, recordedLast = null;
+  const said = {};      // whether a test worked, as pressed in the demo: "fuel_pump" -> true or false
+  const resultsIn = (body) => [...((body && body.results) || []), ...(body && body.result ? [body.result] : [])];
   for (const a of R.actions) if (a.path === "/api/gauges/record/stop" && a.body) recordedLast = a.body.last_recording;
 
   function stamp() {
@@ -109,6 +111,8 @@
     if (!cur) return json(404, { error: `${DEMO} It has no answer for ${p}.` });
     const [status, body] = cur;
     const out = copy(body);
+    if (p === "/api/bench/engine" || p === "/api/abstools")
+      for (const r of resultsIn(out)) if (r.saved && r.cmd in said) r.worked = said[r.cmd];
     // A Pi has a 32 GB card, not the test machine's disk.
     if (p === "/api/storage" && out && out.disk) out.disk = { free: 21.6e9, total: 31.3e9 };
     if (p === "/api/health" && out) {
@@ -177,6 +181,15 @@
       }
       return json(200, gauges());
     }
+    const t = p.match(/^\/api\/history\/([0-9-]+)\/test$/);
+    if (t) {            // the recorded report keeps what the recording said
+      if (typeof req.worked !== "boolean") return json(409, { error: "A test either worked or it didn't." });
+      for (const src of ["/api/bench/engine", "/api/abstools"])
+        for (const r of resultsIn((current(src) || [])[1]))
+          if (r.saved && r.saved.id === t[1] && r.saved.seq === req.seq) said[r.cmd] = req.worked;
+      return json(200, {});
+    }
+    delete said[p.split("/").pop()];        // running a test again asks again
     const m = p.match(/^\/api\/history\/([0-9-]+)\/(edit|delete)$/);
     if (m) {
       const i = history.reports.findIndex((r) => r.id === m[1]);

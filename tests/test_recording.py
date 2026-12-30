@@ -25,6 +25,7 @@ def feed(launcher, monkeypatch, tmp_path):
     g = launcher.GaugeFeed()
     monkeypatch.setattr(g, "_ensure_listener", lambda: None)
     monkeypatch.setattr(launcher, "GAUGES", g)
+    g.status = "connected"
     yield g
     g.stop_recording()
 
@@ -239,6 +240,24 @@ def test_record_and_mark_from_the_page(launcher, feed, server, tmp_path):
     assert status == 200 and st["recording"]["marks"] == 1
     status, st = post(server, "/api/gauges/record/stop")
     assert status == 200 and st["last_recording"]["marks"] == 1
+
+
+@pytest.mark.parametrize("status", ["idle", "connecting", "failed", "lost"])
+def test_record_waits_for_the_engine_ecu(launcher, feed, server, tmp_path, status):
+    """Pressed while openhood is still trying, it used to leave an empty file."""
+    feed.status = status
+    code, st = post(server, "/api/gauges/record/start", {"diagnostic": True})
+    assert code == 409 and "isn't connected yet" in st["error"]
+    assert feed.rec is None and not list(tmp_path.glob("drive-*"))
+    feed.status = "connected"
+    assert post(server, "/api/gauges/record/start")[0] == 200
+
+
+def test_a_recording_goes_on_through_a_lost_connection(launcher, feed, tmp_path):
+    feed.start_recording()
+    feed.status = "lost"
+    feed.start_recording()                    # already recording: not an error
+    assert feed.state()["recording"]
 
 
 def test_only_true_asks_for_diagnostic_data(launcher, feed, server):

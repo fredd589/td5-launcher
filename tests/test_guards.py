@@ -351,6 +351,13 @@ def check_engine_read(run):
     assert engine_texts(r["faults"], "current") == {"air conditioning fan drive open load",
                                                     "air conditioning clutch open load"}
     assert len(r["faults"]["unnamed"]) == 4
+    # each number is a set bit of the raw block, and every set bit has its number
+    b = r["faults"]
+    raw = bytes.fromhex(b["raw"])
+    assert sorted(f["num"] for k in ("current", "stored", "unnamed") for f in b[k]) == sorted(
+        f"{i + 1:02d}-{n + 1:02d}" for i, x in enumerate(raw) for n in range(8) if x >> n & 1)
+    assert [f["num"] for f in b["stored"] if f["kind"] == "fuelpump"] == ["10-02"]
+    assert "places" not in b
     assert ENGINE_CLEAR not in own_payloads(run)
 
 
