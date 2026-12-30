@@ -20,6 +20,7 @@ import collections
 import glob
 import html
 import http.client
+import itertools
 import json
 import os
 import re
@@ -285,6 +286,8 @@ class Manager:
 
     def _stop_locked(self):
         p = self.proc
+        if p:
+            DROPOUTS.ended(p)   # so the end of this one isn't logged as a lost connection
         if p and p.poll() is None:
             # Ctrl+C first so each tool closes the serial port cleanly, then harder.
             for sig, wait in ((signal.SIGINT, 6), (signal.SIGTERM, 3), (signal.SIGKILL, 2)):
@@ -334,6 +337,8 @@ class Manager:
                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                     start_new_session=True)
             self.tool = tool
+        if tool == "openhood":
+            GAUGES.follow()   # lost connections are logged whichever screen is open
 
     def stop(self):
         with self.lock:
@@ -1339,13 +1344,14 @@ class AbsCheck:
         self.started = 0.0
         self.finished = None   # monotonic time the last check ended, so the page can tell which came last
         self.saved = None      # the History report the last check went into
+        self.changed = None    # what that check found changed since the one before
 
     def state(self):
         with self.lock:
             return {"running": self.running, "progress": list(self.progress[-6:]),
                     "elapsed": int(time.monotonic() - self.started) if self.running else None,
                     "result": self.result, "error": self.error, "log": self.log, "finished": self.finished,
-                    "saved": self.saved}
+                    "saved": self.saved, "changes": self.changed}
 
     def start(self):
         if not (D2_DIR / "src" / "d2diag" / "slabs").exists():
@@ -1359,7 +1365,7 @@ class AbsCheck:
                 return
             claim_cable("the ABS check")
             self.running, self.progress, self.result, self.error, self.log = True, [], None, None, ""
-            self.saved = None
+            self.saved = self.changed = None
             self.started = time.monotonic()
         threading.Thread(target=self._run, args=(cable,), daemon=True).start()
 
@@ -1396,8 +1402,9 @@ class AbsCheck:
                 else:
                     self.result = result
             saved = HISTORY.add("abs_read", result)
+            changes = HISTORY.changes(saved)
             with self.lock:
-                self.saved = saved
+                self.saved, self.changed = saved, changes
         except Exception as e:  # noqa: BLE001
             with self.lock:
                 self.error = f"{type(e).__name__}: {e}"
@@ -1588,6 +1595,7 @@ class AbsTools:
         self.started = self.seen_at = 0.0
         self.finished = None
         self.saved = None   # the History report the last clear went into
+        self.changed = None # what the clear found changed since the check before
         self.frame, self.first, self.changes, self.flipped = None, None, [], {}
         self.turned = set()
 
@@ -1598,7 +1606,8 @@ class AbsTools:
             return {"mode": self.mode, "running": self.running, "progress": self.progress[-6:],
                     "elapsed": int(time.monotonic() - self.started) if self.running else None,
                     "result": self.result, "error": self.error, "log": self.log,
-                    "finished": self.finished, "live": self._live_locked(), "saved": self.saved}
+                    "finished": self.finished, "live": self._live_locked(), "saved": self.saved,
+                    "changes": self.changed}
 
     def _live_locked(self):
         f = self.frame
@@ -1666,7 +1675,8 @@ class AbsTools:
             claim_cable({"clear": "clearing ABS codes", "pump": "the ABS pump run",
                          "watch": "the ABS live view"}[mode])
             self.mode, self.running = mode, True
-            self.progress, self.result, self.error, self.log, self.saved = [], None, None, "", None
+            self.progress, self.result, self.error, self.log = [], None, None, ""
+            self.saved = self.changed = None
             self.started = self.seen_at = time.monotonic()
             self.frame, self.first, self.changes, self.flipped = None, None, [], {}
             self.turned = set()
@@ -1676,6 +1686,7 @@ class AbsTools:
         with self.lock:
             p = self.proc
         if p and p.poll() is None:
+            DROPOUTS.ended(p)
             p.terminate()   # the helper turns this into a clean release of the ABS session
 
     def yield_cable(self):
@@ -1701,7 +1712,10 @@ class AbsTools:
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             with self.lock:
                 self.proc = proc
-            watchdog = threading.Timer(15 * 60 if mode == "watch" else 240, proc.kill)
+            def give_up():
+                DROPOUTS.ended(proc)       # not a lost connection
+                proc.kill()
+            watchdog = threading.Timer(15 * 60 if mode == "watch" else 240, give_up)
             watchdog.start()
             if mode == "watch":   # stop when nobody is looking at the live view
                 def idle_stop():
@@ -1710,6 +1724,7 @@ class AbsTools:
                         with self.lock:
                             idle = time.monotonic() - self.seen_at > 15
                         if idle:
+                            DROPOUTS.ended(proc)
                             proc.terminate()
                             return
                 threading.Thread(target=idle_stop, daemon=True).start()
@@ -1717,7 +1732,10 @@ class AbsTools:
                 for line in proc.stdout:
                     line = line.rstrip()
                     if line.startswith("FRAME "):
-                        self._take_frame(json.loads(line[6:]))
+                        frame = json.loads(line[6:])
+                        if any(v for k, v in frame.items() if k != "t"):
+                            DROPOUTS.connected("abs", "the ABS live view", proc)
+                        self._take_frame(frame)
                         continue
                     lines.append(line)
                     if line.startswith("progress:"):
@@ -1736,17 +1754,28 @@ class AbsTools:
                 for k in ("current", "logged"):
                     if block.get(k):
                         block[k + "_faults"] = decode_wabco(block[k])
+            if mode == "pump" and result:
+                result["cmd"] = "pump"
+                save_test("test_abs", result)
             with self.lock:
                 if result is None:
                     self.error, self.log = "It stopped before it finished.", "\n".join(lines[-15:])
                 else:
                     self.result = result
+                    self.saved = (result.get("saved") or {}).get("id")
                     if result.get("error"):
                         self.error, self.log = result["error"], "\n".join(lines[-15:])
+            if mode == "watch":        # logged only if it had connected
+                if lost_it(self.error, result is None):
+                    DROPOUTS.lost(proc, exited=result is None, moved=bool(self.turned) or None,
+                                  said=lines[-1][:200] if result is None and lines else self.error)
+                else:
+                    DROPOUTS.ended(proc)
             if mode == "clear":
                 saved = HISTORY.add("abs_clear", result)
+                changes = HISTORY.changes(saved)
                 with self.lock:
-                    self.saved = saved
+                    self.saved, self.changed = saved, changes
         except Exception as e:  # noqa: BLE001
             with self.lock:
                 self.error, self.log = f"{type(e).__name__}: {e}", "\n".join(lines[-15:])
@@ -1762,6 +1791,304 @@ ABS_TOOLS = AbsTools()
 def clock_text(seconds):
     seconds = int(seconds)
     return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+# --- Lost connections: why the link to the vehicle dropped -------------------------------------
+# When a working connection drops, the likely causes look the same on the screen: the Pi's power
+# dipped, the USB cable came off, openhood fell over, or the ECU went quiet (the key was turned off,
+# or the K-line lost contact). So the launcher compares the Pi just after a drop with the Pi when it
+# connected, and keeps the answer in ~/td5-logs/dropouts.log, one JSON line each. It only looks at
+# the Pi: nothing here is ever sent to the cable or either ECU.
+
+DROPOUT_KEEP = 200        # entries kept; the oldest go first
+DROPOUT_SETTLE = 3.0      # s after a drop before looking, so the kernel has logged a pulled cable
+DROPOUT_WINDOW = 60.0     # s of kernel messages before a drop that could have to do with it
+KERNEL_POWER = re.compile(r"under-?voltage detected", re.I)
+KERNEL_CABLE = re.compile(r"disconnected from ttyUSB|disconnected from ttyACM", re.I)
+KERNEL_USB = re.compile(r"under-?voltage|voltage normali[sz]ed|over-?current|USB disconnect|ttyUSB|ttyACM|"
+                        r"reset (?:low|full|high)-speed|device descriptor read|device not accepting address", re.I)
+
+
+def boot_id():
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return None
+
+
+def cable_state():
+    """{"present", "id"}: whether the cable's serial port is there, and something that changes when
+    the cable has gone and come back: the number the kernel gives each USB device it finds."""
+    cable = find_cable()
+    if not cable or not os.path.exists(cable):
+        return {"present": False, "id": None}
+    dev = Path("/sys/class/tty", os.path.basename(os.path.realpath(cable)), "device")
+    try:
+        for d in (dev.resolve(), *dev.resolve().parents):
+            if (d / "devnum").exists():
+                return {"present": True, "id": f"{d.name} {(d / 'devnum').read_text().strip()}"}
+        st = os.stat(cable)
+        return {"present": True, "id": f"{st.st_dev}:{st.st_ino}"}
+    except OSError:
+        return {"present": True, "id": None}
+
+
+def kernel_lines(since):
+    """The kernel's messages about power and USB from `since` on (time.monotonic(), which is the
+    kernel's own clock, so a wrong date doesn't matter)."""
+    code, out = run(["journalctl", "-k", "-b", "-n", "400", "-o", "short-monotonic", "--no-pager", "-q"], timeout=10)
+    found = []
+    for line in out.splitlines() if code == 0 else []:
+        m = re.match(r"\[\s*(\d+\.\d+)\]\s+\S+\s+kernel: (.*)", line)
+        if m and float(m.group(1)) >= since and KERNEL_USB.search(m.group(2)):
+            found.append({"t": float(m.group(1)), "text": m.group(2)[:200]})
+    return found[-12:]
+
+
+def dropout_cause(e):
+    """Which of the causes the evidence in an entry points to."""
+    if e.get("restart"):
+        return "restart"
+    kernel = [k["text"] for k in e.get("kernel") or []]
+    now, base = e.get("power") or {}, e.get("power_before") or {}
+    power = bool(now.get("now") or (now.get("earlier") and base.get("earlier") is False)
+                 or any(KERNEL_POWER.search(k) for k in kernel))
+    cable = bool(e.get("cable") is False or e.get("cable_changed") or any(KERNEL_CABLE.search(k) for k in kernel))
+    if power or cable:
+        return "both" if power and cable else "power" if power else "cable"
+    return "openhood" if e.get("exited") else "quiet"
+
+
+def dropout_words(e):
+    """(title, what it means) for an entry. Says what was seen, and only what follows from it."""
+    unit = "ABS unit" if e.get("unit") == "abs" else "engine ECU"
+    cause = dropout_cause(e)
+    back = "and came back " if e.get("cable") else ""
+    if cause == "restart":
+        return ("The Pi lost power or restarted",
+                "It went off while connected, some time after this. That's normal if the Pi's power goes off with the ignition.")
+    if cause == "both":
+        return ("The Pi's power dipped and the USB cable disappeared",
+                "The dip most likely came first, and the USB port lost power with it. Check the Pi's power supply and its lead.")
+    if cause == "power":
+        return "The Pi's power dipped", "Check the Pi's power supply and its lead before suspecting the vehicle."
+    if cause == "cable":
+        return ("The USB cable disappeared",
+                f"It disappeared {back}while the Pi's power was fine. If nobody unplugged it, check the plug at the Pi and the cable itself."
+                if e.get("power") else
+                f"It disappeared {back}while connected. If nobody unplugged it, check the plug at the Pi and the cable itself.")
+    if cause == "openhood":
+        if e.get("via") != "openhood":
+            return "The program reading it stopped", "The USB cable was still there. Its last line is below."
+        return "openhood stopped by itself", "The USB cable was still there. openhood's last line is below, if it left one."
+    if not e.get("power"):
+        fine = "The USB cable was fine. This Pi can't say whether its power was."
+    elif (e.get("power_before") or {}).get("earlier") or e["power"].get("earlier"):
+        fine = "The USB cable was fine. The Pi's power had dipped before this connection, so it may not have noticed another dip."
+    else:
+        fine = "The Pi's power and the USB cable were both fine."
+    if e.get("unit") == "abs":
+        why = "The ABS unit stops answering once the vehicle moves, and when the ignition goes off, so this is often normal."
+    elif (e.get("speed") or 0) > 3:
+        why = "The vehicle was moving, so it probably wasn't the key. Suspect the OBD plug, its wiring or the cable's lead to it."
+    elif (e.get("rpm") or 0) > 400:
+        why = "Normal if the engine was switched off. If it wasn't, suspect the OBD plug, its wiring or the cable's lead to it."
+    else:
+        why = "Normal if the ignition was switched off. If it wasn't, suspect the OBD plug, its wiring or the cable's lead to it."
+    return f"The {unit} went quiet", f"{fine} {why}"
+
+
+class Dropouts:
+    """Follows the one connection to the vehicle and logs each time it's lost. connected() and
+    lost() are called from the threads that read the unit, so they only note the moment: looking at
+    the Pi and writing the file happen in a thread of their own. Nothing here raises."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.files = threading.Lock()   # the log and the marker
+        self.link = None                # the connection that's up now
+        self.stopped = None             # the process the launcher is stopping, so its end isn't a drop
+        self.open = None                # openhood's last drop, until it reconnects or is stopped
+
+    # Under LOG_DIR as it is at the time, so tests can move it.
+    def _log(self):
+        return LOG_DIR / "dropouts.log"
+
+    def _marker(self):
+        return LOG_DIR / "connected.json"
+
+    def connected(self, unit, via, proc):
+        """The unit is answering. Called again and again while it does."""
+        with self.lock:
+            if self.link or proc is self.stopped:
+                return
+            link = self.link = {"unit": unit, "via": via, "proc": proc, "since": time.monotonic(),
+                                "at": time.time(), "before": None}
+            entry, self.open = self.open, None
+            if entry and entry["unit"] == unit:
+                entry["back"] = round(link["since"] - entry["mono"], 1)
+            else:
+                entry = None
+        threading.Thread(target=self._start, args=(link, entry), daemon=True).start()
+
+    def _start(self, link, entry):
+        """What the Pi looks like while it works, and a marker that outlives a power cut."""
+        try:
+            link["before"] = {"cable": cable_state(), "power": power_state()}
+            marker = json.dumps({"unit": link["unit"], "via": link["via"], "at": link["at"],
+                                 "clock_ok": clock_synced() is True, "boot": boot_id()})
+            with self.files:
+                if entry:
+                    self._save_locked(entry)
+                with self.lock:
+                    up = self.link is link
+                if up:
+                    LOG_DIR.mkdir(parents=True, exist_ok=True)
+                    with open(self._marker(), "w") as f:
+                        f.write(marker)
+                        f.flush()
+                        os.fsync(f.fileno())
+        except Exception as e:  # noqa: BLE001
+            self._moan(e)
+
+    def ended(self, proc):
+        """The launcher is closing this connection itself, or the job on it is over: not a drop."""
+        with self.lock:
+            self.stopped = proc
+            if self.link and self.link["proc"] is not proc:
+                return                 # something else is connected now
+            self.link = self.open = None
+        self._unmark()
+
+    def closing(self):
+        """The launcher is stopping, and takes whatever is connected with it."""
+        with self.lock:
+            self.link = self.open = None
+        self._unmark()
+
+    def lost(self, proc, exited=False, said="", **facts):
+        """The unit on this connection stopped answering, or the program reading it ended."""
+        with self.lock:
+            link = self.link
+            if not link or link["proc"] is not proc:
+                return
+            self.link = None
+            now = time.monotonic()
+            entry = {"id": f"{int(time.time() * 1000)}", "at": time.time(), "mono": now,
+                     "unit": link["unit"], "via": link["via"], "lasted": round(now - link["since"], 1),
+                     "back": None, "exited": exited, "said": said,
+                     **{k: v for k, v in facts.items() if v is not None}}
+            # Only openhood keeps trying. The other jobs end here, so a later one isn't this one back.
+            self.open = entry if link["via"] == "openhood" else None
+        threading.Thread(target=self._look, args=(link, entry), daemon=True).start()
+
+    def _look(self, link, entry):
+        try:
+            time.sleep(DROPOUT_SETTLE)
+            before, cable = link["before"] or {}, cable_state()
+            was = before.get("cable") or {}
+            entry["cable"] = cable["present"]
+            entry["cable_changed"] = bool(cable["id"] and was.get("id") and cable["id"] != was["id"])
+            entry["power"], entry["power_before"] = power_state(), before.get("power")
+            entry["kernel"] = kernel_lines(max(link["since"], entry["mono"] - DROPOUT_WINDOW))
+            entry["clock_ok"] = clock_synced() is True
+            if not entry["said"] and link["via"] == "openhood":
+                entry["said"] = next((x.strip()[:200] for x in reversed(tail(LOG_DIR / "openhood.log").splitlines())
+                                      if x.strip() and (entry["exited"] or x.startswith("Lost the car"))), "")
+            entry["looked"] = True
+            with self.files:
+                self._save_locked(entry)
+            self._unmark()
+        except Exception as e:  # noqa: BLE001
+            self._moan(e)
+
+    def after_restart(self):
+        """When the launcher starts: was it connected when the Pi last went off?"""
+        try:
+            m = json.loads(self._marker().read_text())
+            if m.get("boot") and boot_id() and m["boot"] != boot_id():
+                with self.files:
+                    self._save_locked({"id": f"{int(time.time() * 1000)}", "at": m["at"], "unit": m["unit"],
+                                       "via": m["via"], "clock_ok": m.get("clock_ok") is True, "restart": True,
+                                       "back": None, "looked": True})
+        except FileNotFoundError:
+            return
+        except Exception as e:  # noqa: BLE001
+            self._moan(e)
+        self._unmark()
+
+    # --- the file ---
+    def _moan(self, e):
+        print(f"td5-launcher: couldn't log a lost connection: {type(e).__name__}: {e}", file=sys.stderr)
+
+    def _unmark(self):
+        """Take the marker away, unless something has connected since."""
+        with self.files:
+            with self.lock:
+                if self.link:
+                    return
+            try:
+                self._marker().unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _entries(self):
+        out = []
+        try:
+            for line in self._log().read_text().splitlines():
+                try:
+                    e = json.loads(line)
+                    if isinstance(e, dict) and "id" in e and "at" in e:
+                        out.append(e)
+                except ValueError:
+                    pass               # half a line, from a power cut
+        except OSError:
+            pass
+        return out
+
+    def _save_locked(self, entry):
+        """Add an entry, or put back one that has changed (it reconnected). A drop still being
+        looked into isn't written yet: _look() writes it, with what's known by then."""
+        if not entry.get("looked"):
+            return
+        keep = {k: v for k, v in entry.items() if k not in ("mono", "looked")}
+        entries = [e for e in self._entries() if e["id"] != entry["id"]] + [keep]
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        part = self._log().with_name("dropouts.part")
+        with open(part, "w") as f:
+            f.write("".join(json.dumps(e) + "\n" for e in entries[-DROPOUT_KEEP:]))
+            f.flush()
+            os.fsync(f.fileno())
+        part.replace(self._log())
+
+    # --- for the page ---
+    def current(self):
+        """The drop the Gauges screen is waiting to come back from, once it's been looked into."""
+        with self.lock:
+            e = self.open
+        if not e or not e.get("looked"):
+            return None
+        return {"cause": dropout_cause(e), "title": dropout_words(e)[0]}
+
+    def listing(self):
+        """Every entry, newest first, with its cause in words."""
+        with self.lock:
+            waiting = self.open and self.open["id"]
+        out = []
+        for e in reversed(self._entries()):
+            title, detail = dropout_words(e)
+            out.append({**e, "cause": dropout_cause(e), "title": title, "detail": detail,
+                        "waiting": e["id"] == waiting})
+        return {"drops": out}
+
+
+DROPOUTS = Dropouts()
+
+
+def lost_it(error, died):
+    """Whether a live view or bench ended because the unit went away: it said so, or its helper died
+    (a pulled cable can do that). A blocked request, say, ends it too, but isn't a lost connection."""
+    return bool(error) and (died or "stopped answering" in error)
 
 
 # --- Gauges -------------------------------------------------------------------------------
@@ -1823,8 +2150,8 @@ def diagnostic_header(csv_name):
 class GaugeFeed:
     """Follows openhood's live view stream (server-sent events on its watch port) and keeps the
     latest engine values for the gauges screen. It only listens: openhood does the reading with
-    its read-only Td5 profile. The listener runs while the gauges screen keeps asking, or while a
-    drive is being recorded, then stops."""
+    its read-only Td5 profile. The listener runs for as long as openhood does, so a lost connection
+    is logged from any screen, and while the gauges screen keeps asking or a drive is recorded."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -1836,6 +2163,7 @@ class GaugeFeed:
         self.refusals = 0      # openhood connects refused because the ECU kept its old session
         self.recover_after = 0.0
         self.recent = collections.deque(maxlen=500)  # openhood's latest traffic lines
+        self.stream = None     # the openhood process whose live view is being followed
         self._clear()
 
     def _clear(self):
@@ -1846,6 +2174,10 @@ class GaugeFeed:
         if not (self.thread and self.thread.is_alive()):
             self.thread = threading.Thread(target=self._run, daemon=True)
             self.thread.start()
+
+    def follow(self):
+        with self.lock:
+            self._ensure_listener()
 
     def state(self):
         tool, waiting = MGR.status(), MGR.waiting()
@@ -1868,7 +2200,7 @@ class GaugeFeed:
                     "status": self.status, "error": self.error, "values": dict(self.values),
                     "unavailable": list(self.unavailable), "faults": self.faults, "age": age,
                     "dropped": self.dropped, "recording": rec, "last_recording": self.last_rec,
-                    "log_dir": str(LOG_DIR), "note": note, "mark_names": MARKS}
+                    "log_dir": str(LOG_DIR), "note": note, "mark_names": MARKS, "drop": DROPOUTS.current()}
 
     # --- recording ---
     def start_recording(self, diagnostic=False):
@@ -1879,6 +2211,9 @@ class GaugeFeed:
                 return
             if MGR.tool != "openhood":
                 raise LaunchError("Open the gauges first, so openhood is reading the engine ECU.")
+            if self.status != "connected":      # or the file would be empty
+                raise LaunchError("The engine ECU isn't connected yet. Wait for the gauges to go live, "
+                                  "then press Record.")
             LOG_DIR.mkdir(exist_ok=True)
             free = shutil.disk_usage(LOG_DIR).free
             if free < 300 * 1024 * 1024:
@@ -2024,7 +2359,9 @@ class GaugeFeed:
 
     # --- listening ---
     def _wanted(self):
-        return self.rec is not None or time.monotonic() < self.wanted_until
+        proc = MGR.proc
+        return self.rec is not None or time.monotonic() < self.wanted_until or (
+            MGR.tool == "openhood" and proc is not None and proc.poll() is None)
 
     def _run(self):
         port = TOOLS["openhood"]["port"]
@@ -2043,6 +2380,7 @@ class GaugeFeed:
                 continue
             if self.rec:
                 self.rec["away_since"] = None
+            self.stream = MGR.proc
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
             try:
                 conn.request("GET", "/events")
@@ -2059,6 +2397,25 @@ class GaugeFeed:
                 time.sleep(1)
             finally:
                 conn.close()
+                self._stream_closed()
+
+    def _stream_closed(self):
+        """openhood's live view ended. If openhood itself did, without being asked to, that's a lost
+        connection (nothing is logged if the launcher stopped it, or it had already lost the car)."""
+        proc, self.stream = self.stream, None
+        if proc is None:
+            return
+        try:
+            proc.wait(2)
+        except subprocess.TimeoutExpired:
+            return                       # still running: only the stream dropped, and it's picked up again
+        with self.lock:
+            self._lost_locked(proc, exited=True)
+
+    def _lost_locked(self, proc, exited=False):
+        v = self.values
+        DROPOUTS.lost(proc, exited=exited, rpm=v.get("rpm"), speed=v.get("speed"), battery=v.get("battery"),
+                      drive=self.rec["path"].name if self.rec else None)
 
     def _clean(self, d):
         out = {}
@@ -2132,6 +2489,8 @@ class GaugeFeed:
             if kind == "state":
                 st = e.get("state") or {}
                 self.status, self.error = st.get("status") or "idle", st.get("error")
+                if self.stream is not None and self.status != "connected":
+                    self._lost_locked(self.stream)     # with the last values, before they're replaced
                 self._watch_refusals()
                 self.unavailable = list(st.get("unavailable") or [])
                 self.values = self._clean(st.get("values"))
@@ -2155,6 +2514,8 @@ class GaugeFeed:
                     self._diag_traffic_locked(e.get("line") or "")
             elif kind == "faults":
                 self.faults = None if e.get("faults") is None else len(e["faults"])
+            if self.stream is not None and self.status == "connected":
+                DROPOUTS.connected("engine", "openhood", self.stream)
 
     def _watch_refusals(self):
         """openhood retries a refused connect every 5 s, and each try keeps the ECU's old session
@@ -2478,6 +2839,18 @@ def vitals(kwp):
     return {"rpm": rpm, "volts": None if mv is None else round(mv / 1000, 2),
             "coolant": None if coolant is None else round(coolant / 10 - 273.2, 1)}
 
+def places(raw, names):
+    # The [byte, bit] each named fault came from, in the order of names. None if discovery2-diag
+    # no longer lists them the way this expects: the faults then show without their numbers.
+    try:
+        from d2diag.td5.faults import FAULTS
+        hit = [f for f in FAULTS if f.offset < len(raw) and raw[f.offset] & f.mask]
+        if [f.name for f in hit] != names[:len(hit)]:
+            return None
+        return [[f.offset, (f.mask & -f.mask).bit_length() - 1] for f in hit]
+    except Exception:
+        return None
+
 def faults(kwp):
     raw = kwp.read_local_identifier(0x3B)[:35]
     names = None
@@ -2486,7 +2859,7 @@ def faults(kwp):
             names = decode_faults(raw)
         except Exception:
             names = None
-    return {"raw": raw.hex(" "), "names": names}
+    return {"raw": raw.hex(" "), "names": names, "places": places(raw, names) if names else None}
 
 def main(port):
     kline = KLine(SerialTransport(port, timeout=1.0))
@@ -2551,24 +2924,35 @@ _FAULT_STATUS = re.compile(r"\s*\((Current|Logged)(?: (Low|High))?\)$")
 _UNNAMED_BIT = re.compile(r"byte(\d+)\.bit(\d)$")
 
 
-def group_engine_faults(names, raw_hex=""):
+def fault_number(byte, bit):
+    """A fault bit's number the way a Nanocom shows it: the byte in the 35-byte fault block, then the
+    bit, both counted from 1. Worked out from two codes owners quote, 28-7 (topside switch) and
+    04-01 (inlet air temperature), which are byte 27 bit 6 and byte 3 bit 0."""
+    return f"{int(byte) + 1:02d}-{int(bit) + 1:02d}"
+
+
+def group_engine_faults(names, raw_hex="", places=None):
     """discovery2-diag's fault names, sorted into faults there now, stored faults and set bits
-    with no name. Without names (an older or newer discovery2-diag), every set bit is unnamed."""
+    with no name. Without names (an older or newer discovery2-diag), every set bit is unnamed.
+    A fault's number goes in `num`, not `code`: the same fault has one number when it's stored and
+    another when it's current, so What's changed has to go by the name."""
     if names is None:
         raw = bytes.fromhex(raw_hex or "")
         names = [f"byte{i}.bit{b}" for i, x in enumerate(raw) for b in range(8) if x >> b & 1]
     out = {"current": [], "stored": [], "unnamed": []}
-    for name in names:
+    for name, place in itertools.zip_longest(names, (places or [])[:len(names)]):
         m = _UNNAMED_BIT.match(name)
         if m:
-            out["unnamed"].append({"text": f"byte {m.group(1)}, bit {m.group(2)}"})
+            out["unnamed"].append({"text": f"byte {m.group(1)}, bit {m.group(2)}", "num": fault_number(*m.groups())})
             continue
         m = _FAULT_STATUS.search(name)
         text = name[:m.start()] if m else name
         if m and m.group(2):
             text += f", signal {m.group(2).lower()}"
-        kind = "aircon" if text.startswith("air conditioning") else ""
-        out["current" if m and m.group(1) == "Current" else "stored"].append({"text": text, "kind": kind})
+        kind = "aircon" if text.startswith("air conditioning") else \
+            "fuelpump" if text.startswith("fuel pump drive open load") else ""
+        out["current" if m and m.group(1) == "Current" else "stored"].append(
+            {"text": text, "kind": kind, **({"num": fault_number(*place)} if place else {})})
     return out
 
 
@@ -2581,12 +2965,14 @@ class EngineFaults:
         self.progress, self.result, self.error, self.log = [], None, None, ""
         self.started = 0.0
         self.saved = None   # the History report the last job went into
+        self.changed = None # what that job found changed since the one before
 
     def state(self):
         with self.lock:
             return {"mode": self.mode, "running": self.running, "progress": self.progress[-6:],
                     "elapsed": int(time.monotonic() - self.started) if self.running else None,
-                    "result": self.result, "error": self.error, "log": self.log, "saved": self.saved}
+                    "result": self.result, "error": self.error, "log": self.log, "saved": self.saved,
+                    "changes": self.changed}
 
     def start(self, mode):
         if mode not in ("read", "clear"):
@@ -2603,7 +2989,8 @@ class EngineFaults:
             claim_cable({"read": "reading the engine fault codes",
                          "clear": "clearing the engine fault codes"}[mode])
             self.mode, self.running = mode, True
-            self.progress, self.result, self.error, self.log, self.saved = [], None, None, "", None
+            self.progress, self.result, self.error, self.log = [], None, None, ""
+            self.saved = self.changed = None
             self.started = time.monotonic()
         threading.Thread(target=self._run, args=(cable, mode), daemon=True).start()
 
@@ -2635,7 +3022,7 @@ class EngineFaults:
             for key in ("faults", "before", "after"):
                 block = (result or {}).get(key)
                 if block:
-                    block.update(group_engine_faults(block.get("names"), block.get("raw")))
+                    block.update(group_engine_faults(block.get("names"), block.get("raw"), block.pop("places", None)))
             with self.lock:
                 if result is None:
                     self.error, self.log = "It stopped before it finished.", "\n".join(lines[-15:])
@@ -2644,8 +3031,9 @@ class EngineFaults:
                     if result.get("error"):
                         self.error, self.log = result["error"], "\n".join(lines[-15:])
             saved = HISTORY.add("engine_" + mode, result)
+            changes = HISTORY.changes(saved)
             with self.lock:
-                self.saved = saved
+                self.saved, self.changed = saved, changes
         except Exception as e:  # noqa: BLE001
             with self.lock:
                 self.error, self.log = f"{type(e).__name__}: {e}", "\n".join(lines[-15:])
@@ -2663,8 +3051,8 @@ ENGINE_FAULTS = EngineFaults()
 # and modulator bleeds, but nothing to do with the immobiliser. Like a Nanocom, a bench
 # connects once, then runs one test at a time when asked, so the ABS unit's long wake-up happens
 # once, not once a wheel. Each write is allowed byte for byte, and only in its own bench. The bytes
-# were captured from the factory tool by discovery2-diag (on a Discovery 2 Td5 and its Wabco unit)
-# and aren't confirmed on a Defender yet.
+# were captured from the factory tool by discovery2-diag (on a Discovery 2 Td5 and its Wabco unit).
+# Confirmed on a 1999 Defender so far: the injector clicks (1 to 5) and the engine warning lamp.
 #
 # Engine ECU, and only with the engine stopped (21 09 must read 0 rpm right before each test):
 #   30 A1 FF  fuel pump               30 A2 FF  engine warning lamp
@@ -3021,8 +3409,9 @@ class Bench:
     commands on stdin. It lets go when asked, when nobody has looked at the screen for 20 s, or
     after five minutes without a test."""
 
-    def __init__(self, what, helper, commands, stop_commands=()):
-        self.what, self.helper = what, helper
+    def __init__(self, unit, what, helper, commands, stop_commands=(), save_as=None):
+        self.unit, self.what, self.helper = unit, what, helper
+        self.save_as = save_as      # the kind of History job each result is saved as, if any
         self.commands, self.stop_commands = commands, set(stop_commands)
         self.lock = threading.Lock()
         self.proc, self.running, self.ready, self.busy, self.step = None, False, False, None, None
@@ -3082,6 +3471,7 @@ class Bench:
             p = self.proc
         if not p or p.poll() is not None:
             return
+        DROPOUTS.ended(p)
         try:
             p.stdin.write("quit\n")
             p.stdin.flush()
@@ -3125,6 +3515,8 @@ class Bench:
             data = json.loads(rest)
         except ValueError:
             return
+        if kind == "RESULT" and self.save_as:
+            save_test(self.save_as, data)
         with self.lock:
             if kind in ("READY", "STATUS"):
                 self.status = data
@@ -3167,6 +3559,8 @@ class Bench:
                     lines.append(line)
                     del lines[:-200]
                     self._take(line)
+                    if line.startswith("READY "):
+                        DROPOUTS.connected(self.unit, self.what, proc)
                 try:
                     proc.wait(timeout=15)
                 except subprocess.TimeoutExpired:
@@ -3179,6 +3573,12 @@ class Bench:
                     self.error, self.log = "It stopped before it finished.", "\n".join(lines[-15:])
                 elif self.end.get("error"):
                     self.error, self.log = self.end["error"], "\n".join(lines[-15:])
+            if lost_it(self.error, self.end is None):   # logged only if it had connected
+                st = self.status or {}
+                DROPOUTS.lost(proc, exited=self.end is None, rpm=st.get("rpm"), battery=st.get("volts"),
+                              said=lines[-1][:200] if self.end is None and lines else self.error)
+            else:
+                DROPOUTS.ended(proc)
         except Exception as e:  # noqa: BLE001
             with self.lock:
                 self.error, self.log = f"{type(e).__name__}: {e}", "\n".join(lines[-15:])
@@ -3192,16 +3592,18 @@ ENGINE_TESTS = {"fuel_pump": "Fuel pump", "mil_lamp": "Engine warning lamp", "gl
                 "rev_counter": "Rev counter", "temp_gauge": "Temp gauge",
                 **{f"injector_{n}": f"Injector {n}" for n in range(1, 6)}}
 BENCHES = {
-    "engine": Bench("the engine output tests", ENGINE_BENCH_HELPER, ENGINE_TESTS),
-    "abs": Bench("the ABS bleed", ABS_BENCH_HELPER, {"power_bleed": "Power bleed",
-                                                     "modulator_bleed": "Modulator bleed"},
+    "engine": Bench("engine", "the engine output tests", ENGINE_BENCH_HELPER, ENGINE_TESTS,
+                    save_as="test_engine"),
+    "abs": Bench("abs", "the ABS bleed", ABS_BENCH_HELPER, {"power_bleed": "Power bleed",
+                                                            "modulator_bleed": "Modulator bleed"},
                  stop_commands=("power_stop",)),
 }
 
 
-# --- Fault history: every finished fault read and clear, kept as a report -------------------
+# --- Fault history: every finished fault read, clear and test, kept as a report --------------
 # The fault codes are kept as reports (PDF on request, with the reg), and the logs can be cleared
-# so they don't fill the SD card. Every engine or ABS read and clear that got an answer is saved.
+# so they don't fill the SD card. Every engine or ABS read and clear that got an answer is saved,
+# and every output test, injector click and ABS pump run that was sent, with whether it worked.
 # Jobs less than REPORT_GAP apart go in one report, so a Quick check and the clear after it are
 # one sheet. A report is a JSON file in ~/td5-logs/history. Its PDF is made when asked, by the
 # Pi's own Chromium running headless, and can be copied to a USB stick. Nothing here touches the
@@ -3227,10 +3629,37 @@ def model_name(v):
 REPORT_GAP = 15 * 60
 REPORT_ID = re.compile(r"^\d{8}-\d{6}(?:-\d{1,3})?$")
 KEEP_JOB = {"engine_read": lambda r: "faults" in r, "engine_clear": lambda r: "before" in r,
-            "abs_read": lambda r: bool(r.get("answered")), "abs_clear": lambda r: "before" in r}
+            "abs_read": lambda r: bool(r.get("answered")), "abs_clear": lambda r: "before" in r,
+            "test_engine": lambda r: test_sent(r), "test_abs": lambda r: test_sent(r)}
+# Tests are saved next to the fault jobs, but they aren't fault reads: they're left out of the fault
+# counts and of what's changed. Their names start with test_, so `_earlier` never picks them up.
+TEST_JOBS = {"test_engine": "Engine ECU, output tests", "test_abs": "ABS, pump run"}
+NOT_SENT = ("running", "no rpm", "standstill")   # refused by our own checks, before anything was sent
 DROP_KEYS = ("switch_blocks", "c1", "blocked", "log")
 USB_FSTYPES = {"vfat", "exfat", "ntfs", "ntfs3", "ext2", "ext3", "ext4"}
 USB_FOLDER = "td5-reports"
+
+
+def test_sent(r):
+    """Whether a test's bytes went to the unit, whatever it said to them."""
+    return bool(r.get("done") or r.get("noreply") or (r.get("refused") and r["refused"] not in NOT_SENT))
+
+
+def save_test(kind, result):
+    """Save a finished test in History and mark the result with where it went, so the screen can
+    ask whether it worked. Never raises."""
+    where = HISTORY.add_job(kind, result)
+    if where:
+        result.update(saved=where, worked=None)
+
+
+def note_test(rid, seq, worked):
+    """What was heard or seen: goes in the report, and on the screen that ran the test."""
+    out = HISTORY.note_test(rid, seq, worked)
+    for r in [r for b in BENCHES.values() for r in list(b.results)] + [ABS_TOOLS.result or {}]:
+        if r.get("saved") == {"id": rid, "seq": seq}:
+            r["worked"] = worked
+    return out
 
 
 def clean_reg(text):
@@ -3279,21 +3708,124 @@ def abs_after(job):
     return tuple(None if a.get(k) is None else a.get(k + "_faults") or [] for k in ("current", "logged"))
 
 
+# --- What's changed: each check against the last one on the same unit ---
+# Worked out when a job is saved, from the reports already there, and kept with the job. Nothing
+# is said about a check whose lists didn't all come back: a missing list isn't a fault gone.
+
+def fault_lists(job, before=False):
+    """({key: fault} current, {key: fault} stored) for a job, before or after its clear, or None if
+    either list didn't come back. ABS faults go by code; the engine ECU's have none, so by name."""
+    r = job.get("result") or {}
+    if job["kind"].startswith("engine"):
+        b = r.get("before") if before else engine_after(job)
+        if not b or (b.get("names") is None and b.get("unnamed")):
+            return None                 # not read, or no names to compare
+        lists = _counted(b.get("current")), _counted(b.get("stored"))
+    elif before:
+        b = r.get("before") or {}
+        lists = tuple(None if b.get(k) is None else b.get(k + "_faults") or [] for k in ("current", "logged"))
+    else:
+        lists = abs_after(job)
+    if None in lists:
+        return None
+    return tuple({f.get("code") or f.get("text", ""): f for f in items} for items in lists)
+
+
+def _raw_faults(job, before=False):
+    """The bytes an engine fault read gave, so a newer discovery2-diag's names aren't a change."""
+    r = job.get("result") or {}
+    b = r.get("before") if before else engine_after(job)
+    return (b or {}).get("raw") if job["kind"].startswith("engine") else None
+
+
+def fault_changes(job, earlier):
+    """What a job found against the last complete one in `earlier` (oldest first, same unit). A
+    clear is compared as it found the unit, before clearing it. {"first": True} with nothing to
+    compare to, or None if this job's own lists didn't come back."""
+    before = job["kind"].endswith("_clear")
+    now = fault_lists(job, before)
+    if now is None:
+        return None
+    base = next((i for i in range(len(earlier) - 1, -1, -1) if fault_lists(earlier[i])), None)
+    if base is None:
+        return {"first": True}
+    last = earlier[base]
+    was, seen = fault_lists(last), set()
+    for j in earlier:
+        for lists in (fault_lists(j, True) if j["kind"].endswith("_clear") else None, fault_lists(j)):
+            for faults in lists or ():
+                seen.update(faults)
+    out = {"since": {"at": last["at"], "clock_ok": last.get("clock_ok") is True,
+                     # a clear whose read after it didn't come back still counts as one
+                     "cleared": any(j["kind"].endswith("_clear") and
+                                    ((j.get("result") or {}).get("done") or (j.get("result") or {}).get("noreply"))
+                                    for j in earlier[base:])},
+           "new": [], "back": [], "gone": [], "current": [], "stored": []}
+    raw = _raw_faults(job, before)
+    if raw and raw == _raw_faults(last):
+        return out
+    where = lambda lists, k: "current" if k in lists[0] else "stored" if k in lists[1] else None
+    for k in sorted({*now[0], *now[1], *was[0], *was[1]}):
+        a, b = where(was, k), where(now, k)
+        if a == b:
+            continue
+        f = next(x[k] for x in (*now, *was) if k in x)
+        item = {**{x: f[x] for x in ("code", "text") if f.get(x)}, "where": b or a}
+        out["gone" if b is None else b if a else "back" if k in seen else "new"].append(item)
+    return out
+
+
+CHANGE_WORDS = (("new", "New"), ("back", "Back again"), ("current", "Now current"),
+                ("stored", "Now only stored"), ("gone", "Gone"))
+
+
+def any_changes(ch):
+    return any((ch or {}).get(k) for k, _ in CHANGE_WORDS)
+
+
+def _changes_html(job, rep):
+    """The report's own "what's changed" block. Left out when nothing has since a check that's in
+    the same report, which would only say it twice."""
+    ch = job.get("changes")
+    if not ch or ch.get("first"):
+        return ""
+    since = ch["since"]
+    if not any_changes(ch) and since["at"] >= (rep.get("started") or 0):
+        return ""
+    when = _when(since["at"], "%a %d %b %Y, %H:%M") + ("" if since["clock_ok"] else " (time not confirmed)")
+    head = f"Since {'the codes were cleared' if since['cleared'] else 'the check'} on {when}"
+    if job["kind"].endswith("_clear"):
+        head = "Before this clear, s" + head[1:]
+    if not any_changes(ch):
+        return f'<p class="fine">{html.escape(head)}: nothing has changed.</p>'
+    rows = "".join(f'<li><b>{word}:</b> {html.escape(" ".join(x for x in (f.get("code"), f.get("text")) if x))}</li>'
+                   for k, word in CHANGE_WORDS for f in ch.get(k) or [])
+    return f"<h3>{html.escape(head)}</h3><ul>{rows}</ul>"
+
+
 def report_summary(rep):
     """What the History list shows for a report: the state each unit was left in."""
     out = {k: rep.get(k) for k in ("id", "started", "updated", "reg", "mileage")}
     out["clock_ok"] = all(j.get("clock_ok") for j in rep.get("jobs", []))
     out["jobs"] = [j["kind"] for j in rep.get("jobs", [])]
-    out["engine"] = out["abs"] = None
+    out["engine"] = out["abs"] = out["tests"] = None
+    out["noted"] = rep.get("noted")
+    tests = {}        # each test once: what was last said about it
     for job in rep.get("jobs", []):
-        if job["kind"].startswith("engine"):
+        if job["kind"] in TEST_JOBS:
+            cmd = (job["kind"], (job.get("result") or {}).get("cmd"))
+            tests[cmd] = tests.get(cmd) if job.get("worked") is None else job["worked"]
+        elif job["kind"].startswith("engine"):
             b = engine_after(job)
             if b:
                 out["engine"] = {"current": len(_counted(b.get("current"))), "stored": len(_counted(b.get("stored")))}
-        else:
+        elif job["kind"].startswith("abs"):
             cur, sto = abs_after(job)
             if cur is not None or sto is not None:
                 out["abs"] = {"current": len(cur or []), "stored": len(sto or [])}
+    if tests:
+        said = list(tests.values())
+        out["tests"] = {"worked": said.count(True), "failed": said.count(False), "unknown": said.count(None)}
     out["pdf"] = (HISTORY_DIR / f"{rep['id']}.pdf").exists()
     return out
 
@@ -3326,6 +3858,11 @@ REPORT_CSS = """
   .lead { font-weight:700; }
   .fine { color:#56615a; font-size:.9em; }
   .cols { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  table.tests { border-collapse:collapse; width:100%; }
+  .tests th { text-align:left; padding:2px 12px 2px 0; color:#56615a; font-size:.95em; font-weight:700; }
+  .tests td { padding:2px 12px 2px 0; vertical-align:top; }
+  .tests tr { break-inside:avoid; }
+  .tests .bad { color:#a3231a; font-weight:700; }
   .foot { margin-top:18px; border-top:1px solid #b5beb4; padding-top:5px; color:#56615a; font-size:.85em; }
 """
 
@@ -3334,36 +3871,38 @@ def _when(t, fmt):
     return time.strftime(fmt, time.localtime(t))
 
 
-def _fault_items(items, with_code):
+def _fault_items(items):
     if items is None:
         return "<p>Didn't come back.</p>"
     if not items:
         return "<p>None.</p>"
-    if with_code:
-        rows = (f'<li><span class="code">{html.escape(f.get("code", ""))}</span>{html.escape(f.get("text", ""))}</li>' for f in items)
-    else:
-        rows = (f"<li>{html.escape(f.get('text', ''))}</li>" for f in items)
-    return "<ul>" + "".join(rows) + "</ul>"
+    rows = ""
+    for f in items:
+        tag = f.get("code") or f.get("num")      # engine reads saved before numbers have neither
+        rows += "<li>" + (f'<span class="code">{html.escape(tag)}</span>' if tag else "") + \
+            html.escape(f.get("text", "")) + "</li>"
+    return f"<ul>{rows}</ul>"
 
 
 def _engine_lists(b, label=""):
     if not b:
         return "<p>Didn't come back.</p>"
     cur, sto = b.get("current") or [], b.get("stored") or []
-    out = (f'<div class="cols"><div><h3>{label}Current faults</h3>{_fault_items(_counted(cur), False)}</div>'
-           f'<div><h3>{label}Stored faults</h3>{_fault_items(_counted(sto), False)}</div></div>')
+    out = (f'<div class="cols"><div><h3>{label}Current faults</h3>{_fault_items(_counted(cur))}</div>'
+           f'<div><h3>{label}Stored faults</h3>{_fault_items(_counted(sto))}</div></div>')
     ac = sorted({f["text"] for f in cur + sto if f.get("kind") == "aircon"})
     if ac and HISTORY.vehicle()["aircon"] is False:
         out += (f'<p class="fine">Also set: {html.escape(", ".join(ac))}. Normal with no air con fitted, '
                 "so they don't count.</p>")
     if b.get("unnamed"):
-        out += f'<p class="fine">Set bits with no name: {html.escape("; ".join(f["text"] for f in b["unnamed"]))}.</p>'
+        names = "; ".join(f"{f['num']} ({f['text']})" if f.get("num") else f["text"] for f in b["unnamed"])
+        out += f'<p class="fine">Set bits with no name: {html.escape(names)}.</p>'
     return out
 
 
 def _abs_lists(cur, sto, label=""):
-    return (f'<div class="cols"><div><h3>{label}Current faults</h3>{_fault_items(cur, True)}</div>'
-            f'<div><h3>{label}Stored faults</h3>{_fault_items(sto, True)}</div></div>')
+    return (f'<div class="cols"><div><h3>{label}Current faults</h3>{_fault_items(cur)}</div>'
+            f'<div><h3>{label}Stored faults</h3>{_fault_items(sto)}</div></div>')
 
 
 def _vitals(v):
@@ -3387,10 +3926,46 @@ def _clear_outcome(r, unit):
     return "It stopped before the clear."
 
 
-def _job_html(job):
+def _test_result(kind, r):
+    """What a test did, in a few words: the unit's side of it, not whether it was heard or seen."""
+    unit = "ABS unit" if kind == "test_abs" else "engine ECU"
+    if r.get("noreply"):
+        return f"No reply from the {unit}, so it may or may not have run"
+    if not r.get("done"):
+        return f"The {unit} refused it"
+    before, volts = (r.get("before") or {}).get("volts"), r.get("volts")
+    if before and volts:
+        return f"Ran. Battery {before:.1f} V, lowest {min(volts):.1f} V"
+    return "Ran"
+
+
+def _tests_html(kind, jobs):
+    """Tests run one after the other share a table."""
+    rows = ""
+    for job in jobs:
+        r = job.get("result") or {}
+        name = "Pump run" if kind == "test_abs" else ENGINE_TESTS.get(r.get("cmd"), "Test")
+        said = {True: "Yes", False: '<span class="bad">No</span>'}.get(
+            job.get("worked"), "Not noted" if r.get("done") or r.get("noreply") else "-")
+        rows += (f'<tr><td>{_when(job["at"], "%H:%M")}</td><td>{html.escape(name)}</td>'
+                 f"<td>{html.escape(_test_result(kind, r))}</td><td>{said}</td></tr>")
+    return (f"<section><h2>{TEST_JOBS[kind]}</h2><table class=\"tests\"><tr><th>Time</th><th>Test</th><th>Result</th>"
+            f"<th>Did it work?</th></tr>{rows}</table></section>")
+
+
+def _jobs_html(rep):
+    out = ""
+    for kind, jobs in itertools.groupby(rep.get("jobs") or [], key=lambda j: j["kind"]):
+        out += _tests_html(kind, jobs) if kind in TEST_JOBS else "".join(_job_html(j, rep) for j in jobs)
+    return out
+
+
+def _job_html(job, rep):
     kind, r = job["kind"], job.get("result") or {}
     title = {"engine_read": "Engine ECU, fault codes read", "engine_clear": "Engine ECU, fault codes cleared",
-             "abs_read": "ABS, fault codes read", "abs_clear": "ABS, fault codes cleared"}[kind]
+             "abs_read": "ABS, fault codes read", "abs_clear": "ABS, fault codes cleared"}.get(kind)
+    if not title:
+        return ""       # saved by a newer launcher, then rolled back to this one
     out = f'<section><h2><span class="at">{_when(job["at"], "%H:%M")}</span>{title}</h2>'
     if kind == "engine_read":
         out += _engine_lists(r.get("faults")) + _vitals(r.get("vitals"))
@@ -3405,7 +3980,7 @@ def _job_html(job):
         out += f'<p class="lead">{html.escape(_clear_outcome(r, "ABS unit"))}</p>'
         out += _abs_lists(*(None if b.get(k) is None else b.get(k + "_faults") or [] for k in ("current", "logged")), "Before: ")
         out += _abs_lists(*abs_after(job), "After: ")
-    return out + "</section>"
+    return out + _changes_html(job, rep) + "</section>"
 
 
 def report_html(rep):
@@ -3430,11 +4005,13 @@ def report_html(rep):
         facts.append(("VIN", html.escape(ecu["vin"])))
     rows = "".join(f"<tr><th>{k}</th><td>{v}</td></tr>" for k, v in facts)
     reg_html = f'<div class="reg">{html.escape(reg)}</div>' if reg else '<div class="reg none">No reg entered</div>'
-    body = (f'<div class="head"><div><h1>Fault report</h1><p class="sub">Land Rover {html.escape(model_name(HISTORY.vehicle()))}</p></div>{reg_html}</div>'
-            f'<table class="facts">{rows}</table>' + "".join(_job_html(j) for j in jobs) +
+    tested = [j["kind"] in TEST_JOBS for j in jobs]
+    title = "Test report" if tested and all(tested) else "Fault report"
+    body = (f'<div class="head"><div><h1>{title}</h1><p class="sub">Land Rover {html.escape(model_name(HISTORY.vehicle()))}</p></div>{reg_html}</div>'
+            f'<table class="facts">{rows}</table>' + _jobs_html(rep) +
             '<p class="foot">Saved by the Td5 launcher. Fault codes are as the engine ECU and ABS unit reported '
-            "them.</p>")
-    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fault report {html.escape(rep["id"])}'
+            "them." + (" Whether a test worked is what was noted at the vehicle." if any(tested) else "") + "</p>")
+    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{title} {html.escape(rep["id"])}'
             f"</title><style>{font_css()}{REPORT_CSS}</style></head><body>{body}</body></html>")
 
 
@@ -3603,9 +4180,36 @@ class History:
     def _ids(self):
         return sorted((p.stem for p in _files(HISTORY_DIR, "*.json") if REPORT_ID.match(p.stem)), reverse=True)
 
+    def _earlier(self, kind, reg):
+        """(every saved job on the same unit, oldest first, and the next job number). Jobs are
+        numbered because the Pi's clock can be days out with no internet, so times can't be trusted
+        for the order; ones saved before numbers go by time. Another vehicle's reports are left out."""
+        unit, jobs, top = kind.split("_")[0] + "_", [], 0
+        for rid in reversed(self._ids()):
+            try:
+                rep = self.get(rid)
+                for i, j in enumerate(rep.get("jobs") or []):
+                    top = max(top, j.get("seq") or 0)
+                    if j["kind"].startswith(unit) and not (reg and rep.get("reg") and rep["reg"] != reg):
+                        jobs.append((((j.get("seq") or 0), j["at"], i), j))
+            except (LaunchError, KeyError, TypeError, AttributeError):
+                continue                      # gone, or not a report: carry on without it
+        return [j for _, j in sorted(jobs, key=lambda x: x[0])], top + 1
+
+    def changes(self, rid):
+        """What the last job in a report found changed, for the screen that ran it. Never raises."""
+        try:
+            return self.get(rid)["jobs"][-1].get("changes") if rid else None
+        except (LaunchError, KeyError, IndexError):
+            return None
+
     def add(self, kind, result):
-        """Save a finished fault job. Called from the job's thread, so it never raises; returns the
-        report's id, or None if there was nothing worth saving."""
+        """Save a finished job. Returns the report's id, or None if there was nothing worth saving."""
+        return (self.add_job(kind, result) or {}).get("id")
+
+    def add_job(self, kind, result):
+        """add(), but returns {"id", "seq"}: the report, and the job's number in it. Called from the
+        job's thread, so it never raises."""
         try:
             if not result or not KEEP_JOB[kind](result):
                 return None
@@ -3628,13 +4232,21 @@ class History:
                     while (HISTORY_DIR / f"{rid}.json").exists():
                         rid, n = f"{_when(job['at'], '%Y%m%d-%H%M%S')}-{n}", n + 1
                     rep = {"id": rid, "started": job["at"], "reg": self.vehicle()["reg"], "mileage": None, "jobs": []}
+                earlier, job["seq"] = self._earlier(kind, rep["reg"])
+                try:
+                    if kind in TEST_JOBS:
+                        job["worked"] = None      # until someone says
+                    else:
+                        job["changes"] = fault_changes(job, earlier)
+                except Exception as e:  # noqa: BLE001 - an odd old report mustn't stop this one being saved
+                    print(f"td5-launcher: couldn't compare with the last check: {type(e).__name__}: {e}", file=sys.stderr)
                 rep["jobs"].append(job)
                 rep["updated"] = job["at"]
                 if ecu:
                     rep["ecu"] = ecu
                 write_json(self._path(rep["id"]), rep)
                 (HISTORY_DIR / f"{rep['id']}.pdf").unlink(missing_ok=True)   # out of date now
-                return rep["id"]
+                return {"id": rep["id"], "seq": job["seq"]}
         except Exception as e:  # noqa: BLE001
             print(f"td5-launcher: couldn't save the fault history: {type(e).__name__}: {e}", file=sys.stderr)
             return None
@@ -3655,6 +4267,21 @@ class History:
                 rep["reg"] = clean_reg(body["reg"])
             if "mileage" in body:
                 rep["mileage"] = clean_mileage(body["mileage"])
+            write_json(self._path(rid), rep)
+            (HISTORY_DIR / f"{rid}.pdf").unlink(missing_ok=True)
+            return report_summary(rep)
+
+    def note_test(self, rid, seq, worked):
+        """Say whether a saved test worked, as heard or seen at the vehicle."""
+        if not isinstance(worked, bool):
+            raise LaunchError("A test either worked or it didn't.")
+        with self.lock:
+            rep = self.get(rid)
+            job = next((j for j in rep.get("jobs") or [] if j["kind"] in TEST_JOBS and j.get("seq") == seq), None)
+            if not job:
+                raise LaunchError("That test isn't in the report.")
+            job["worked"] = worked
+            rep["noted"] = time.time()        # so the History screen loads the report again
             write_json(self._path(rid), rep)
             (HISTORY_DIR / f"{rid}.pdf").unlink(missing_ok=True)
             return report_summary(rep)
@@ -3814,6 +4441,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, ENGINE_FAULTS.state())
         if self.path == "/api/history":
             return self._json(200, HISTORY.listing())
+        if self.path == "/api/dropouts":
+            return self._json(200, DROPOUTS.listing())
         if self.path == "/api/storage":
             return self._json(200, HISTORY.storage())
         m = re.fullmatch(r"/api/history/([0-9-]+)/report", self.path.split("?", 1)[0])   # ?v= is for the page
@@ -3915,9 +4544,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, GAUGES.state())
         if p == "/api/vehicle":
             return self._json(200, HISTORY.set_vehicle(self.body))
-        m = re.fullmatch(r"/api/history/([0-9-]+)/(edit|delete|pdf|usb)", p)
+        m = re.fullmatch(r"/api/history/([0-9-]+)/(edit|delete|pdf|usb|test)", p)
         if m:
             rid, what = m.groups()
+            if what == "test":
+                return self._json(200, note_test(rid, self.body.get("seq"), self.body.get("worked")))
             if what == "edit":
                 return self._json(200, HISTORY.update(rid, self.body))
             if what == "delete":
@@ -4130,6 +4761,11 @@ PAGE_TEMPLATE = r"""<!doctype html>
   .changes .at { color:var(--muted); font-variant-numeric:tabular-nums; min-width:38px; }
   .changes .came { color:var(--stop); font-weight:700; }
   .changes .went { color:var(--go); font-weight:700; }
+  /* what's changed since the last check */
+  .diff { margin:0 0 8px; padding:6px 10px; border-left:4px solid var(--bronze); border-radius:0 8px 8px 0; background:var(--alloy); }
+  .diff h3, .fc-body .diff h3, .verdict .diff h3 { margin:0; font-size:14px; font-weight:700; color:var(--muted); }
+  .diff .changes { margin-top:2px; font-size:15px; }
+  .diff .changes li > :first-child { flex:none; }
   .kv { display:flex; justify-content:space-between; gap:10px; margin:4px 0; font-size:15px; }
   .kv b { font-variant-numeric:tabular-nums; }
   .bitsraw { font-family:ui-monospace, monospace; font-size:14px; }
@@ -4184,6 +4820,13 @@ PAGE_TEMPLATE = r"""<!doctype html>
   .hist-acts .btn { flex:1; min-height:46px; padding:0 8px; }
   .hist-msg { min-height:21px; margin:0; font-size:14px; }
   .st-list { display:flex; flex-direction:column; gap:8px; }
+  .drop { display:grid; grid-template-columns:104px 1fr; gap:14px; padding:10px 14px 10px 12px;
+          border:2px solid var(--rivet); border-radius:12px; }
+  .drop .lamp { align-self:start; }
+  .drop h2 { margin:0; font-size:18px; font-weight:800; }
+  .drop p { margin:2px 0 0; font-size:15px; }
+  .drop .fine { font-size:13.5px; color:var(--muted); }
+  .drop pre { margin-top:6px; padding:6px 10px; max-height:110px; }
   .st-row { display:grid; grid-template-columns:1fr 100px auto; align-items:center; gap:14px; padding:8px 12px 8px 16px;
             border:2px solid var(--rivet); border-radius:12px; }
   .st-row h2 { margin:0; font-size:18px; font-weight:800; }
@@ -4290,6 +4933,14 @@ PAGE_TEMPLATE = r"""<!doctype html>
   .ot span { font-size:12.5px; line-height:1.25; color:var(--muted); }
   .ot.done { border-color:var(--go); }
   .ot.no { border-color:var(--amber); }
+  .ot.bad { border-color:var(--stop); }
+  .worked { margin:0 0 8px; padding:8px 10px; border-radius:10px; background:var(--alloy); }
+  .worked b { display:block; margin-bottom:6px; font-size:15px; }
+  .worked div { display:flex; gap:8px; }
+  .worked .btn { flex:1; min-height:46px; padding:0 8px; background:var(--paper); }
+  .worked .btn[aria-pressed="true"] { background:var(--bronze); border-color:var(--bronze); color:#fff; }
+  .worked p, .bench-note .worked p { margin:6px 0 0; font-size:13px; color:var(--muted); }
+  .verdict .worked { max-width:420px; margin:8px 0; }
   .ot.running { background:var(--amber-wash); border-color:var(--amber); }
   .ot:disabled { opacity:.5; }
   .ot-inj .ot { align-items:center; text-align:center; padding:6px; }
@@ -4740,7 +5391,10 @@ PAGE_TEMPLATE = r"""<!doctype html>
     <div class="panel-head">
       <button type="button" class="btn back">Back</button>
       <h1>History</h1>
-      <button type="button" class="btn" id="open-storage">Storage</button>
+      <div class="head-btns">
+        <button type="button" class="btn" id="open-drops">Lost connections</button>
+        <button type="button" class="btn" id="open-storage">Storage</button>
+      </div>
     </div>
     <div class="hist">
       <div class="hist-side">
@@ -4753,12 +5407,22 @@ PAGE_TEMPLATE = r"""<!doctype html>
       <div class="card hist-view">
         <div class="hist-frame">
           <iframe id="hist-frame" title="Fault report" hidden></iframe>
-          <p class="note" id="hist-empty">Every engine and ABS read and clear is saved here by itself. Reads within 15 minutes of each other go in one report.</p>
+          <p class="note" id="hist-empty">Every engine and ABS read and clear is saved here by itself, and so are the output tests and the ABS pump run. Jobs within 15 minutes of each other go in one report.</p>
         </div>
         <div class="hist-acts" id="hist-acts"></div>
         <p class="note hist-msg" id="hist-msg" role="status"></p>
       </div>
     </div>
+  </section>
+
+  <section id="drops" class="panel work" hidden>
+    <div class="panel-head">
+      <button type="button" class="btn back">Back</button>
+      <h1>Lost connections</h1>
+      <span></span>
+    </div>
+    <p class="note">When a working connection drops, the Pi checks its own power and the USB cable. Nothing extra is sent to the vehicle.</p>
+    <div class="st-list" id="drop-list"></div>
   </section>
 
   <section id="storage" class="panel work" hidden>
@@ -4913,7 +5577,7 @@ const REOPEN = {
   brake: () => openBrake(), ecu: () => openEcu(), outputs: () => openBench("engine"), bleed: () => openBench("abs"),
   gauges: () => openGauges(), network: () => openNetwork(), updates: () => openUpdates(),
   abslive: () => openAbsLive(), abstool: () => openAbsJob(absJob), history: () => openHistory(),
-  storage: () => openStorage(), vehicle: () => openVehicle(),
+  storage: () => openStorage(), drops: () => openDrops(), vehicle: () => openVehicle(),
 };
 let here = "chooser", backing = null;
 const cameFrom = {};
@@ -4930,7 +5594,7 @@ function show(which) {
     here = which;
   }
   for (const id of ["chooser", "gauges", "network", "brake", "abs", "abstool", "abslive", "ecu", "faults", "quick",
-                    "outputs", "bleed", "updates", "history", "storage", "vehicle", "message"]) $("#" + id).hidden = which !== id;
+                    "outputs", "bleed", "updates", "history", "drops", "storage", "vehicle", "message"]) $("#" + id).hidden = which !== id;
   // Leaving a bench's screen lets go of its unit (the Pi also does after 20 s unseen).
   if (bench.key && which !== (bench.key === "engine" ? "outputs" : "bleed")) {
     api(`/api/bench/${bench.key}/disconnect`, "POST").catch(() => {});
@@ -5299,10 +5963,33 @@ function faultList(block) {
     `<li${f.kind ? ' class="hl"' : ""}><span class="code">${esc(f.code)}</span><span>${esc(f.text)}</span></li>`).join("") + "</ul>";
 }
 
+/* ---- what's changed since the last check on the same unit ---- */
+// Worked out by the Pi when it saves a check. Green is a fault that went away.
+const CHANGES = [["new", "New", "new"], ["back", "Back again", "back again"], ["current", "Now current", "now current"],
+                 ["stored", "Now only stored", "now only stored"], ["gone", "Gone", "gone"]];
+const anyChanges = (ch) => CHANGES.some(([k]) => (ch[k] || []).length);
+const sinceWhen = (ch) => (ch.since.cleared ? "the codes were cleared on " : "the check on ") + fmtWhen(ch.since.at) +
+  (ch.since.clock_ok ? "" : " (time not confirmed)");
+function changesHtml(ch) {
+  if (!ch) return "";
+  if (ch.first) return '<p class="fine">The first check saved for this unit. The next one will show what\'s changed.</p>';
+  if (!anyChanges(ch)) return `<div class="diff"><h3>Nothing has changed since ${esc(sinceWhen(ch))}</h3></div>`;
+  return `<div class="diff"><h3>Since ${esc(sinceWhen(ch))}</h3><ul class="changes">` +
+    CHANGES.flatMap(([k, word]) => (ch[k] || []).map((f) =>
+      `<li><span class="${k === "gone" || k === "stored" ? "went" : "came"}">${word}</span>` +
+      `<span>${esc([f.code, f.text].filter(Boolean).join(" "))}</span></li>`)).join("") + "</ul></div>";
+}
+function changesShort(ch) {
+  if (!ch || ch.first) return "";
+  return anyChanges(ch) ? ` ${CHANGES.filter(([k]) => (ch[k] || []).length).map(([k, , w]) => `${ch[k].length} ${w}`).join(", ")} since the last check.`
+    : " No change since the last check.";
+}
+
 const ABS_HINTS = {
-  pump: "Pump: check the ABS pump fuse and relay first, as they're cheap. If they're fine, the pump motor itself is " +
-        "sticking. It's part of the modulator, and owners with this code report the ABS, traction control " +
-        "and red brake lights.",
+  pump: "Pump: press Run pump and listen. If you don't hear it, check the ABS pump fuse and relay first, as they're cheap. If you " +
+        "do, the fuse, relay and motor work, so check the pump's plug, its earth and the voltage at the pump while it " +
+        "runs. If those are good, the motor is sticking: it's part of the modulator. Owners with this code report " +
+        "the ABS, traction control and red brake lights.",
   shuttle: "Shuttle valve: the switch on the modulator or its plug is the usual cause. The switch is sold on its own " +
            "(Wabco SWO500030, same part on Defender and Discovery 2). Check the ABS unit's earth as well.",
   engine: "Engine signal: the ABS unit gets throttle data from the engine ECU over one wire. Check that wire and " +
@@ -5350,7 +6037,7 @@ function renderAbs(st) {
     const kinds = new Set([r.current, r.logged].flatMap((b) => (b && b.faults ? b.faults.map((f) => f.kind) : [])));
     const hints = ["pump", "shuttle", "engine", "earth", "supply"].filter((k) => kinds.has(k))
       .map((k) => `<p class="hint">${esc(ABS_HINTS[k])}</p>`).join("");
-    body = `<h3>Current faults</h3>${faultList(r.current)}<h3>Stored faults</h3>${faultList(r.logged)}` + hints +
+    body = changesHtml(st.changes) + `<h3>Current faults</h3>${faultList(r.current)}<h3>Stored faults</h3>${faultList(r.logged)}` + hints +
       '<p class="fine">Codes are in Nanocom\'s format, so you can search forums for them. Names come from the Wabco ' +
       "list for the Discovery 2, which matches the codes Defender owners report." +
       (r.versions ? ` Unit: ${esc(r.versions.join(", "))}.` : "") + " Turn the key off and on again before driving.</p>";
@@ -5401,12 +6088,32 @@ const ABS_JOBS = {
       "It asks the ABS unit to run its pump once, for about two seconds. Listen under the bonnet.",
       "If the pump is still running 10 seconds after this says it's done, turn the key off.",
     ],
-    fine: "The command was captured from the factory tool on a Discovery 2's Wabco unit. It isn't confirmed on a " +
-      "Defender's unit yet, which may refuse it: that changes nothing. It's only sent if the wheel speeds show " +
-      "the vehicle standing still.",
+    fine: "The command was captured from the factory tool on a Discovery 2's Wabco unit, and has run the pump on a " +
+      "1999 Defender. If a unit refuses it, nothing changes. It's only sent if the wheel speeds show the vehicle " +
+      "standing still.",
   },
 };
 let absJob = null;   // "clear" or "pump" while its screen is open
+
+/* ---- did a test work? The answer goes in its History report ---- */
+// A test the unit accepted may still not have done anything, so the screen asks what was heard or seen.
+function askWorked(r, question, yes, no) {
+  if (!r || !r.saved || !(r.done || r.noreply)) return "";
+  const btn = (v, label) => `<button type="button" class="btn" data-worked="${v}" data-id="${esc(r.saved.id)}" ` +
+    `data-seq="${r.saved.seq}" aria-pressed="${r.worked === v}">${label}</button>`;
+  return `<div class="worked"><b>${question}</b><div>${btn(true, yes)}${btn(false, no)}</div>` +
+    `<p>${r.worked === null || r.worked === undefined ? "Your answer goes in the History report." : "Saved in the History report."}</p></div>`;
+}
+async function sayWorked(b) {
+  await api(`/api/history/${b.dataset.id}/test`, "POST", { seq: Number(b.dataset.seq), worked: b.dataset.worked === "true" });
+}
+// The screens that poll set their buttons again every second. Only when they've changed, or a tap
+// that's down at that moment is lost with the button it was on.
+function put(el, h) {
+  if (el.shownHtml === h) return;
+  el.shownHtml = h;
+  el.innerHTML = h;
+}
 
 function blockOf(res, when, which) {
   const b = res && res[when];
@@ -5460,7 +6167,7 @@ function renderAbsJob(st) {
           '<p class="fine">Run the ABS check to see.</p>' + lists
         : '<p class="lead">The ABS unit didn\'t reply to the pump command, so it may or may not have run.</p><ul>' +
           "<li>Listen: if the pump is still running 10 seconds after this, turn the key off.</li>" +
-          "<li>Run the ABS check before trying again.</li></ul>" + lists;
+          "<li>Run the ABS check before trying again.</li></ul>" + pumpAsk(r) + lists;
     } else if (absJob === "clear") {
       if (r.done) {
         const stayed = [...codes(after)];
@@ -5480,11 +6187,16 @@ function renderAbsJob(st) {
         '<p class="fine">Park, handbrake on, and try again. Nothing was changed.</p>';
     } else if (r.done) {
       cls = "pass"; word = "Sent";
-      body = '<p class="lead">The ABS unit accepted the pump run. Did you hear the pump?</p><ul>' +
-        "<li><b>Heard it:</b> the pump motor, its relay and fuse work. Clear the codes and drive off gently: if 01-05 " +
-        "comes back, the pump is sticking under load.</li>" +
-        "<li><b>Didn't hear it:</b> check the ABS pump fuse and relay. If they're fine, the motor is seized or its wiring is broken.</li>" +
-        "<li><b>Still running after 10 seconds:</b> turn the key off.</li></ul>" + lists;
+      if (r.worked === true) word = "Heard";
+      if (r.worked === false) { cls = "fail"; word = "Not heard"; }
+      const heard = "The pump motor, its relay and fuse work. Clear the codes and drive off gently. If 01-05 comes back, " +
+        "the pump is struggling: check its plug and earth, and measure the voltage at the pump during a pump run. Well " +
+        "below the battery's voltage points to the wiring or the earth, and close to it points to the pump.";
+      const silent = "Check the ABS pump fuse and relay. If they're fine, the motor is seized or its wiring is broken.";
+      body = '<p class="lead">The ABS unit accepted the pump run.</p>' + pumpAsk(r) +
+        "<p><b>Still running after 10 seconds?</b> Turn the key off.</p>" +
+        (r.worked === true ? `<p>${heard}</p>` : r.worked === false ? `<p>${silent}</p>`
+          : `<ul><li><b>Heard it:</b> ${heard}</li><li><b>Didn't hear it:</b> ${silent}</li></ul>`) + lists;
     } else {
       cls = "check"; word = "Refused";
       body = `<p class="lead">The ABS unit refused the pump run, so nothing was run.</p><p class="fine">${esc(r.refused || "")}. ` +
@@ -5498,6 +6210,14 @@ function renderAbsJob(st) {
   }
   $("#abstool-body").innerHTML = `<div class="verdict"><span class="lamp ${cls}">${esc(word)}</span><div class="body">${body}</div></div>`;
 }
+
+const pumpAsk = (r) => askWorked(r, "Did you hear the pump?", "Heard it", "Didn't hear it");
+$("#abstool-body").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("[data-worked]");
+  if (!b) return;
+  try { await sayWorked(b); renderAbsJob(await api("/api/abstools")); }
+  catch (e) { message("Couldn't save that", e.message, e.log, openAbs); }
+});
 
 async function runAbsJob() {
   stopPolling();
@@ -5976,7 +6696,7 @@ function renderRec(g) {
   b.classList.toggle("diag", !!(r && r.diagnostic));
   if (!r) b.textContent = "Record";
   else b.innerHTML = `<span>Stop ${clock(r.seconds)}</span>` + (r.diagnostic ? "<small>Diagnostic data</small>" : "");
-  b.disabled = recBusy || (!r && g.tool !== "ready");
+  b.disabled = recBusy || (!r && !(g.tool === "ready" && g.status === "connected"));   // or the file is empty
   const m = $("#g-mark");
   m.hidden = !r;
   if (r) m.textContent = Date.now() - markedAt < 2500 ? `Marked ${r.marks}` : r.marks ? `Mark (${r.marks})` : "Mark";
@@ -6045,10 +6765,14 @@ function renderGauges(g) {
   setGaugeValues(v);
   renderCheck(v, g.dropped);
   renderRec(g);
-  if (g.tool === "exited") return gaugeState("openhood stopped. Check the cable, then try again.", "bad");
+  // Why it dropped, if the Pi found something at its own end: its power, or the USB cable.
+  const why = g.drop && /power|cable|both/.test(g.drop.cause) ? g.drop.title : "";
+  if (g.tool === "exited") return gaugeState(why ? `${why}, and openhood stopped. Check it, then try again.`
+    : "openhood stopped. Check the cable, then try again.", "bad");
   if (g.tool !== "ready") return gaugeState(g.note || "Starting openhood…", "");
   if (g.status === "failed" && /last session open/.test(g.error || ""))
     return gaugeState("The engine ECU still has its last session open. Waiting for it to close…", "amber");
+  if (why && g.status !== "connected") return gaugeState(`Lost the engine ECU: ${why[0].toLowerCase()}${why.slice(1)}. Reconnecting…`, "bad");
   if (g.status === "failed") return gaugeState(`No answer from the engine ECU${g.error ? `: ${g.error.replace(/\.$/, "")}` : ""}. Is the ignition on? Still trying.`, "amber");
   if (g.status === "lost") return gaugeState("Lost the engine ECU. Reconnecting…", "amber");
   if (g.status !== "connected") return gaugeState("Connecting to the engine ECU. Ignition on?", "");
@@ -6095,13 +6819,18 @@ const ENGINE_CLEAR = {
 const counted = (items) => (items || []).filter((f) => !(f.kind === "aircon" && vehicle.aircon === false));
 function engList(items, cls) {
   if (!items || !items.length) return "<p>None.</p>";
-  return '<ul class="faults eng">' + items.map((f) => `<li class="${cls}"><span>${esc(f.text)}</span></li>`).join("") + "</ul>";
+  return '<ul class="faults eng">' + items.map((f) => `<li class="${cls}">` +
+    (f.num ? `<span class="code">${esc(f.num)}</span>` : "") + `<span>${esc(f.text)}</span></li>`).join("") + "</ul>";
 }
+const FUEL_PUMP_HINT = "Fuel pump drive: an open circuit between the engine ECU and the fuel pump relay's coil. Check " +
+  "the relay, its socket and wiring, and any aftermarket immobiliser wired in. Fuel pump, under Output tests, shows if the " +
+  "ECU can switch it. Current with the engine running? The pump may be getting its power another way.";
 // The fault list in the cards: the air con loads and the bits with no name each get one grey line.
 function engineCodes(b) {
   if (!b) return "<p>Not read.</p>";
   const cur = b.current || [], sto = b.stored || [];
   let h = `<h3>Current faults</h3>${engList(counted(cur), "")}<h3>Stored faults</h3>${engList(counted(sto), "stored")}`;
+  if ([...cur, ...sto].some((f) => f.kind === "fuelpump")) h += `<p class="hint">${esc(FUEL_PUMP_HINT)}</p>`;
   const ac = [...new Set([...cur, ...sto].filter((f) => f.kind === "aircon").map((f) => f.text))];
   if (ac.length && vehicle.aircon === false) {
     const where = [cur.some((f) => f.kind === "aircon") && "current", sto.some((f) => f.kind === "aircon") && "stored"]
@@ -6113,8 +6842,11 @@ function engineCodes(b) {
       "Choose Not fitted under Your vehicle, on Home, and they won't count.</p>";
   }
   if (b.unnamed && b.unnamed.length)
-    h += `<p class="fine">Set bits with no name: ${esc(b.unnamed.map((f) => f.text).join("; "))}. ` +
+    h += `<p class="fine">Set bits with no name: ${esc(b.unnamed.map((f) => (f.num ? `${f.num} (${f.text})` : f.text)).join("; "))}. ` +
       "Nanocom shows these as invalid codes.</p>";
+  if ([...cur, ...sto].some((f) => f.num))
+    h += '<p class="fine">Numbers are in Nanocom\'s format, so you can search forums for them. A fault has one number ' +
+      "when it's current and another when it's stored.</p>";
   return h;
 }
 function engineLamp(st) {
@@ -6156,7 +6888,7 @@ function engineBody(st) {
     "before it reached the cable. " : ""}Nothing was changed. Check the ignition is on and the cable is in, then try again.</p>`;
   if (!r) return '<p class="note">Not read yet.</p>';
   if (r.stopped) return '<p class="lead">Stopped before it finished.</p><p class="fine">Press Read to see where it got to.</p>';
-  if (r.mode === "read") return engineCodes(r.faults);
+  if (r.mode === "read") return changesHtml(st.changes) + engineCodes(r.faults);
   const before = r.before || {}, after = r.after;
   if (r.refused) return `<p class="lead">The engine ECU refused the clear. Nothing was changed.</p>` +
     `<p class="fine">${esc(r.refused)}</p>` + engineCodes(before);
@@ -6199,7 +6931,7 @@ function absBody(src, st) {
     if (r.blocked && r.blocked.length) return '<p class="lead">A request that isn\'t a read was blocked before it reached the cable. Nothing was changed.</p>';
     if (!r.answered) return '<p class="lead">The ABS unit didn\'t answer. Nothing was changed.</p><p class="fine">It stops ' +
       "answering once the vehicle has moved: turn the key off, then on, and try again.</p>";
-    return `<h3>Current faults</h3>${faultList(r.current)}<h3>Stored faults</h3>${faultList(r.logged)}` + more;
+    return changesHtml(st.changes) + `<h3>Current faults</h3>${faultList(r.current)}<h3>Stored faults</h3>${faultList(r.logged)}` + more;
   }
   if (st.error || !r) return `<p class="lead">${esc(st.error || "It stopped before it finished.")}</p><p class="fine">Nothing was changed.</p>`;
   const after = blockOf(r, "after", "current"), afterLog = blockOf(r, "after", "logged");
@@ -6244,8 +6976,8 @@ async function fcTick() {
   $("#fc-abs-body").classList.toggle("ask", fc.abs === "ask");
   $("#fc-engine-body").innerHTML = engineBody(eng);
   $("#fc-abs-body").innerHTML = absBody(src, abs);
-  $("#fc-engine-actions").innerHTML = fcButtons("engine", fcBusy);
-  $("#fc-abs-actions").innerHTML = fcButtons("abs", fcBusy);
+  put($("#fc-engine-actions"), fcButtons("engine", fcBusy));
+  put($("#fc-abs-actions"), fcButtons("abs", fcBusy));
   reportButton("#fc-report", fcBusy || fc.chain ? null : latestSaved(eng, chk, tools));
   const both = $("#fc-both");
   both.disabled = fcBusy || fc.chain;
@@ -6293,7 +7025,7 @@ function pumpLamp(t) {
   if (t.running) return ["check busy", "Running"];
   const r = t.result;
   if (!r || t.error) return t.error ? ["check", "No answer"] : ["", "Not run"];
-  if (r.done) return ["pass", "Sent"];
+  if (r.done) return r.worked === true ? ["pass", "Heard"] : r.worked === false ? ["fail", "Not heard"] : ["pass", "Sent"];
   if (r.refused === "standstill") return ["check", "Not run"];
   return ["check", r.noreply ? "No reply" : "Refused"];
 }
@@ -6341,7 +7073,8 @@ function renderQuick(eng, chk, ecu) {
   if (eng && eng.running) engText = "Reading the engine ECU…";
   else if (eng && eng.error) engText = eng.error;
   else if (block) {
-    engText = faultSummary(counted(block.current).length, counted(block.stored).length);
+    engText = faultSummary(counted(block.current).length, counted(block.stored).length) +
+      (er.mode === "read" ? changesShort(eng.changes) : "");
     engFine = counted([...(block.current || []), ...(block.stored || [])]).map((f) => f.text).slice(0, 4).join("; ");
   }
   const ar = chk && chk.result;
@@ -6351,7 +7084,7 @@ function renderQuick(eng, chk, ecu) {
   else if (chk && chk.error) absText = chk.error;
   else if (ar && !ar.answered) absText = "The ABS unit didn't answer. Turn the key off and on, then run it again.";
   else if (ar) {
-    absText = faultSummary(faultCount(ar.current), faultCount(ar.logged));
+    absText = faultSummary(faultCount(ar.current), faultCount(ar.logged)) + changesShort(chk.changes);
     absFine = [...((ar.current && ar.current.faults) || []), ...((ar.logged && ar.logged.faults) || [])]
       .map((f) => `${f.code} ${f.text}`).filter((x, i, a) => a.indexOf(x) === i).slice(0, 3).join("; ");
   }
@@ -6363,12 +7096,12 @@ function renderQuick(eng, chk, ecu) {
   }
   const s = ecu && ecu.saved && ecu.saved.info;
   const ecuText = s ? [s.config_tune, s.fuel_tune].filter(Boolean).join(", ") || "Read" : "Not read yet.";
-  $("#qc-list").innerHTML =
+  put($("#qc-list"),
     qcRow("Engine faults", eng && eng.running ? ["check busy", "Reading"] : engineLamp(eng), engText, engFine, ["faults", "Details"]) +
     qcRow("ABS faults", chk && chk.running ? ["check busy", "Reading"] : absL, absText, absFine, ["abs", "Details"]) +
     qcRow("Battery", bat, bat[2], v ? "As the engine ECU reads it, with the key on." : "", null) +
     qcRow("Coolant", cool, coolText, "", null) +
-    qcRow("ECU", ecuLamp(ecu), ecuText, s && s.family ? FAMILY[s.family] || "" : "", ["ecu", "Details"]);
+    qcRow("ECU", ecuLamp(ecu), ecuText, s && s.family ? FAMILY[s.family] || "" : "", ["ecu", "Details"]));
 }
 async function qcTick() {
   let eng, chk, ecu;
@@ -6397,7 +7130,7 @@ async function runQuick() {
 }
 
 /* ---- benches: output tests on the engine ECU, and the ABS bleed ---- */
-/* ---- History: every fault read and clear, saved as reports ---- */
+/* ---- History: every fault read, clear and test, saved as reports ---- */
 // The Pi saves them by itself; this screen lists them, shows one, and makes PDFs and USB copies.
 const hist = { id: null, list: [], vehicle: { reg: "" }, ask: false, busy: false };
 function latestSaved(...states) {
@@ -6422,13 +7155,18 @@ function unitText(name, u) {
 function histDot(r) {
   const us = [r.engine, r.abs].filter(Boolean);
   if (us.some((u) => u.current)) return "fail";
-  if (us.some((u) => u.stored)) return "check";
+  if (us.some((u) => u.stored) || (r.tests && r.tests.failed)) return "check";
   return us.length ? "pass" : "";
+}
+function testsText(t) {
+  if (!t) return "";
+  return "Tests: " + [t.worked && `${t.worked} worked`, t.failed && `${t.failed} didn't`, t.unknown && `${t.unknown} not noted`]
+    .filter(Boolean).join(", ");
 }
 function histItem(r) {
   const who = [r.reg, r.mileage !== null && r.mileage !== undefined && `${r.mileage.toLocaleString("en-GB")} miles`]
     .filter(Boolean).join(", ") || "No reg";
-  const what = [unitText("Engine", r.engine), unitText("ABS", r.abs)].filter(Boolean).join(". ") +
+  const what = [unitText("Engine", r.engine), unitText("ABS", r.abs), testsText(r.tests)].filter(Boolean).join(". ") +
     (r.jobs.some((k) => k.endsWith("_clear")) ? ". Cleared" : "");
   return `<li><button type="button" class="hist-item" data-hist="${esc(r.id)}" aria-current="${r.id === hist.id}">` +
     `<span class="dot ${histDot(r)}"></span><span><b>${esc(fmtWhen(r.started))}</b><span>${esc(who)}</span>` +
@@ -6446,7 +7184,7 @@ function renderHistory() {
 }
 function renderReport() {
   const r = currentReport(), frame = $("#hist-frame");
-  const src = r ? `/api/history/${r.id}/report?v=${encodeURIComponent([r.updated, r.reg, r.mileage].join("-"))}` : "";
+  const src = r ? `/api/history/${r.id}/report?v=${encodeURIComponent([r.updated, r.reg, r.mileage, r.noted].join("-"))}` : "";
   if (frame.dataset.src !== src) {
     frame.dataset.src = src;
     if (src) frame.src = src; else frame.removeAttribute("src");
@@ -6579,13 +7317,48 @@ $("#veh-reg-btn").addEventListener("click", async () => {
   if (v !== null) saveVehicle({ reg: v });
 });
 
+/* ---- Lost connections: when the link dropped, and what the Pi found at its own end ---- */
+const DROP_LAMP = { power: ["fail", "Power"], cable: ["fail", "USB cable"], both: ["fail", "Power, cable"], openhood: ["check", "openhood"],
+                    restart: ["check", "Pi off"], quiet: ["", "Went quiet"] };
+function howLong(s) {
+  if (s < 90) return `${Math.round(s)}\u00a0s`;
+  return s < 5400 ? `${Math.round(s / 60)}\u00a0min` : `${(s / 3600).toFixed(1)}\u00a0hours`;
+}
+function dropRow(d) {
+  let lamp = DROP_LAMP[d.cause] || ["", "Dropped"];
+  if (d.cause === "openhood" && d.via !== "openhood") lamp = ["check", "Stopped"];
+  const last = [num(d.rpm) && `${Math.round(d.rpm)} rpm`, num(d.speed) && `${Math.round(mph(d))} mph`, num(d.battery) && `${d.battery.toFixed(1)} V`]
+    .filter(Boolean).join(", ");
+  const facts = [`${d.cause === "restart" ? "Connected at " : ""}${fmtWhen(d.at)}${d.clock_ok ? "" : " (time not confirmed)"}`,
+    `on ${d.via === "openhood" ? "the gauges or openhood" : d.via}`,
+    num(d.lasted) && `connected for ${howLong(d.lasted)}`, last && `last reading ${last}`,
+    d.moved && "the wheels had turned", d.drive && `while recording ${d.drive}`,
+    num(d.back) ? `back after ${howLong(d.back)}` : d.waiting ? "not back yet" : d.via === "openhood" && !d.exited && d.cause !== "restart" ? "didn't come back" : ""].filter(Boolean);
+  const said = [...(d.kernel || []).map((k) => k.text), d.said].filter(Boolean);
+  return `<div class="drop"><span class="lamp ${lamp[0]}">${lamp[1]}</span><div><h2>${esc(d.title)}</h2>` +
+    `<p>${esc(d.detail)}</p><p class="fine">${esc(facts.join(", "))}.</p>` +
+    (said.length && d.cause !== "quiet" ? `<pre>${esc(said.join("\n"))}</pre>` : "") + "</div></div>";
+}
+async function openDrops() {
+  stopPolling();
+  show("drops");
+  const box = $("#drop-list");
+  try {
+    const d = await api("/api/dropouts");
+    box.innerHTML = d.drops.length ? d.drops.map(dropRow).join("") +
+        '<p class="note">The last 200 are kept. They\'re cleared with the tool logs, under Storage.</p>'
+      : '<p class="note">None yet.</p>';
+  } catch (e) { box.innerHTML = `<p class="note">${esc(e.message)}</p>`; }
+}
+$("#open-drops").addEventListener("click", openDrops);
+
 /* ---- Storage: what the logs take up, and clearing them ---- */
 const store = { ask: null, busy: false, data: null };
 const STORE_ROWS = [
   ["history", "Fault history", (g) => `${g.count} report${g.count === 1 ? "" : "s"}, with any PDFs made of them.`, "Delete all"],
   ["drives", "Recorded drives", (g) => `${g.count} drive${g.count === 1 ? "" : "s"} recorded from the gauges` +
     (g.diagnostic ? `, ${g.diagnostic} with diagnostic data for testing.` : "."), "Delete all"],
-  ["logs", "Tool logs", () => "What openhood and the Dashboard printed. One over 5 MB starts afresh by itself.", "Clear"],
+  ["logs", "Tool logs", () => "What openhood and the Dashboard printed, and the list of lost connections. One over 5 MB starts afresh by itself.", "Clear"],
   ["d2logs", "Dashboard raw logs", () => "Every message the Dashboard sent and got, kept by discovery2-diag.", "Clear"],
 ];
 function size(n) {
@@ -6708,8 +7481,9 @@ const INJ_LOOK = "Listen at the cylinder head, or put a long screwdriver to the 
 const BENCH_INTRO = {
   engine: "<p class=\"lead\">These switch real things on.</p><p>Each test runs once, for a few seconds, and only " +
     "if the engine ECU reads the engine as stopped. Nothing is changed in the ECU's memory.</p><p class=\"fine\">" +
-    "The commands were captured from the factory tool on a Discovery 2 Td5. They aren't confirmed on a Defender " +
-    "yet: if the ECU refuses one, nothing happens.</p>",
+    "The commands were captured from the factory tool on a Discovery 2 Td5. The injector clicks and the warning lamp " +
+    "work on a 1999 Defender too, and the others haven't been tried on one yet. If the ECU refuses one, nothing " +
+    "happens.</p>",
   abs: "",
 };
 const bench = { key: null, picked: null, powerAt: null };
@@ -6734,8 +7508,15 @@ function outputLine(r) {
   if (r.refused) return ["no", "The ECU refused it"];
   if (r.noreply) return ["no", "No reply: it may have run"];
   const v = r.volts || [], b = r.before && r.before.volts;
-  if (v.length && b) return ["done", `Ran. Battery ${b.toFixed(1)} V, lowest ${Math.min(...v).toFixed(1)} V`];
-  return ["done", "Ran"];
+  const [cls, word] = r.worked === true ? ["done", "Worked"] : r.worked === false ? ["bad", "Didn't work"] : ["done", "Ran"];
+  if (v.length && b) return [cls, `${word}. Battery ${b.toFixed(1)} V, lowest ${Math.min(...v).toFixed(1)} V`];
+  return [cls, word];
+}
+// The ECU only says it sent the click: whether the injector clicked is for whoever's listening.
+function clickLine(r) {
+  if (!r) return "";
+  if (!r.done) return r.noreply ? "No reply" : "Not run";
+  return r.worked === true ? "Clicked" : r.worked === false ? "No click" : "Sent";
 }
 function renderOutputs(st) {
   const conn = $("#ot-conn");
@@ -6752,15 +7533,15 @@ function renderOutputs(st) {
     const now = st.busy === cmd ? " running" : "";
     return `<button type="button" class="ot ${cls}${now}" data-ot="${cmd}"${can ? "" : " disabled"}>` +
       `<b>${esc(name)}</b>${small ? "" : `<span>${esc(st.busy === cmd ? "Running…" : line)}</span>`}` +
-      (small ? `<span>${esc(st.busy === cmd ? "Clicking" : r ? (r.done ? "Clicked" : "Not run") : "")}</span>` : "") + "</button>";
+      (small ? `<span>${esc(st.busy === cmd ? "Sending" : clickLine(r))}</span>` : "") + "</button>";
   };
-  $("#ot-tests").innerHTML = OUTPUT_TESTS.filter((t) => t.cmd !== "rev_counter" || vehicle.revcounter !== false)
-    .map((t) => btn(t.cmd, t.name)).join("");
-  $("#ot-inj").innerHTML = [1, 2, 3, 4, 5].map((n) => btn(`injector_${n}`, `Cyl ${n}`, true)).join("");
+  put($("#ot-tests"), OUTPUT_TESTS.filter((t) => t.cmd !== "rev_counter" || vehicle.revcounter !== false)
+    .map((t) => btn(t.cmd, t.name)).join(""));
+  put($("#ot-inj"), [1, 2, 3, 4, 5].map((n) => btn(`injector_${n}`, `Cyl ${n}`, true)).join(""));
   const note = $("#ot-note");
   note.classList.toggle("warn", !!st.error);
   if (st.error) {
-    note.innerHTML = `<p class="lead">${esc(st.error)}</p><p>Nothing was changed. Check the ignition is on and the cable is in, then connect again.</p>`;
+    put(note, `<p class="lead">${esc(st.error)}</p><p>Nothing was changed. Check the ignition is on and the cable is in, then connect again.</p>`);
     return;
   }
   const picked = st.busy || bench.picked;
@@ -6769,9 +7550,10 @@ function renderOutputs(st) {
     const t = OUTPUT_TESTS.find((x) => x.cmd === picked);
     const name = t ? t.name : `Injector ${picked.slice(-1)}`;
     const why = r && r.refused === "running" ? "<p>The engine ECU read the engine as running, so nothing was sent. Stop the engine and leave the key on.</p>" : "";
-    note.innerHTML = `<p class="lead">${esc(name)}${st.busy === picked ? ": running" : ""}</p>${why}<p>${esc(t ? t.look : INJ_LOOK)}</p>`;
+    const ask = st.busy ? "" : t ? askWorked(r, "Did it work?", "It worked", "It didn't work") : askWorked(r, "Did it click?", "It clicked", "No click");
+    put(note, `<p class="lead">${esc(name)}${st.busy === picked ? ": running" : ""}</p>${why}${ask}<p>${esc(t ? t.look : INJ_LOOK)}</p>`);
   } else {
-    note.innerHTML = BENCH_INTRO.engine;
+    put(note, BENCH_INTRO.engine);
   }
 }
 
@@ -6801,23 +7583,23 @@ function renderBleed(st) {
     bench.powerAt = bench.powerAt || Date.now();
     const left = Math.max(0, 10 - Math.floor((Date.now() - bench.powerAt) / 1000));
     $("#bl-power-note").textContent = `Pump running, ${left} s left. Close the nipple when it stops.`;
-    $("#bl-power").innerHTML = '<button type="button" class="btn danger solid" data-bl="power_stop">Stop</button>';
+    put($("#bl-power"), '<button type="button" class="btn danger solid" data-bl="power_stop">Stop</button>');
   } else {
     bench.powerAt = null;
     $("#bl-power-note").textContent = "Runs the pump for up to 10 seconds. Stop ends it sooner.";
-    $("#bl-power").innerHTML = `<button type="button" class="btn primary" data-bl="power_bleed"${can ? "" : " disabled"}>Power bleed</button>`;
+    put($("#bl-power"), `<button type="button" class="btn primary" data-bl="power_bleed"${can ? "" : " disabled"}>Power bleed</button>`);
   }
   $("#bl-mod-note").textContent = st.busy === "modulator_bleed" ? `Step ${st.step || 1} of 4…`
     : "Four valve steps, 2.3 seconds apart, about 7 seconds.";
-  $("#bl-mod").innerHTML = `<button type="button" class="btn primary" data-bl="modulator_bleed"${can ? "" : " disabled"}>Modulator bleed</button>`;
+  put($("#bl-mod"), `<button type="button" class="btn primary" data-bl="modulator_bleed"${can ? "" : " disabled"}>Modulator bleed</button>`);
   const note = $("#bl-note");
   const lines = (st.results || []).slice(-4).reverse().map((r) => `<p>${clock(r.t || 0)} ${esc(bleedLine(r))}</p>`).join("");
   note.classList.toggle("warn", !!st.error);
-  note.innerHTML = st.error
+  put(note, st.error
     ? `<p class="lead">${esc(st.error)}</p><p>Turn the key off and on, wait a moment, and connect again.</p>`
     : lines || '<p class="fine">The power bleed and modulator bleed are the factory tool\'s commands, captured from a ' +
       "Discovery 2's Wabco unit. A Defender's unit is the same family, but they aren't confirmed on one yet: if the " +
-      "unit refuses one, nothing happens. Each only runs with all four wheels reading still.</p>";
+      "unit refuses one, nothing happens. Each only runs with all four wheels reading still.</p>");
 }
 async function benchTick() {
   if (!bench.key) return;
@@ -6830,7 +7612,7 @@ async function benchPost(path) {
   catch (e) {
     const note = $(bench.key === "engine" ? "#ot-note" : "#bl-note");
     note.classList.add("warn");
-    note.innerHTML = `<p class="lead">${esc(e.message)}</p>`;
+    put(note, `<p class="lead">${esc(e.message)}</p>`);
   }
 }
 async function openBench(key) {
@@ -6842,7 +7624,13 @@ async function openBench(key) {
 }
 $("#ot-conn").addEventListener("click", () => benchPost($("#ot-conn").textContent === "Connect" ? "connect" : "disconnect"));
 $("#bl-conn").addEventListener("click", () => benchPost($("#bl-conn").textContent === "Connect" ? "connect" : "disconnect"));
-$("#outputs").addEventListener("click", (ev) => {
+$("#outputs").addEventListener("click", async (ev) => {
+  const w = ev.target.closest("[data-worked]");
+  if (w) {
+    try { await sayWorked(w); await benchTick(); }
+    catch (e) { message("Couldn't save that", e.message, e.log, () => openBench("engine")); }
+    return;
+  }
   const b = ev.target.closest("[data-ot]");
   if (!b || b.disabled) return;
   bench.picked = b.dataset.ot;
@@ -7880,10 +8668,12 @@ def main():
 
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
+    DROPOUTS.after_restart()
     try:
         server.serve_forever()
     finally:
         MGR.stop()
+        DROPOUTS.closing()
         server.server_close()
 
 

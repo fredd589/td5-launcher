@@ -56,7 +56,8 @@ and protocol specifics, not shell basics. It was built on, and tested against, t
   mass sensor voltage, word 6 / 1000 V) and `61 1D` (wastegate control, byte 17 as a percentage of
   255). New values go at the end of `RECORD_KEYS`, so older CSVs keep their columns, and each needs
   a `PLAUSIBLE` range.
-- **Recording:** Record asks what to record. A drive log is `drive-<stamp>.csv`, with a `mark`
+- **Recording:** Record asks what to record, and only starts once openhood is connected to the engine
+  ECU, or the file would be empty. A drive log is `drive-<stamp>.csv`, with a `mark`
   column at the end. Diagnostic data adds `drive-<stamp>-diagnostic.txt`: a `#` header saying it's
   test data, then every openhood traffic line as it came, after the seconds since Record was
   pressed. It starts with `GaugeFeed.recent` (openhood's last 500 lines, with negative seconds),
@@ -64,6 +65,34 @@ and protocol specifics, not shell basics. It was built on, and tested against, t
   is `performance.now()`, so it goes back to 0 when openhood restarts). Mark (`MARKS`) writes a
   numbered note to both files. It sends nothing to the ECU. Send these files to work out new
   values: the raw answers can be decoded again later.
+
+- **What's changed:** `History.add` compares each saved job with the last complete one on the same
+  unit (`fault_changes`) and keeps the result as the job's `changes`: `new`, `back` (seen in some
+  earlier report, but not the last), `current`, `stored` and `gone`, or `{"first": true}`. ABS
+  faults go by code, engine ones by name, unless the raw bytes are the same (a renamed fault isn't a
+  change). A clear is compared as it found the unit. Nothing is claimed when a list didn't come
+  back. Jobs are numbered (`seq`), so the order doesn't hang on the Pi's clock, and reports with
+  another reg are left out.
+- **Tests in History:** `save_test` keeps each test that was sent (`test_sent`) as a `test_engine` or
+  `test_abs` job, and puts `saved` (`{"id", "seq"}`) and `worked` in the result the screen shows. The
+  unit accepting a test doesn't mean anything moved, so the screen asks (`askWorked`), and POST
+  `/api/history/<id>/test` (`{"seq", "worked"}`) keeps the answer in the job. Tests aren't fault
+  reads: they stay out of the fault counts and What's changed, whose job kinds start with `engine_`
+  and `abs_`. An engine fault's number goes in `num`, never `code`: it's different when the fault is
+  current and when it's stored, so What's changed goes by the name.
+- **Buttons on screens that poll:** set them with `put()`, which leaves the page alone when nothing
+  has changed. Setting `innerHTML` on every poll loses a tap that's down at that moment.
+- **Lost connections:** `Dropouts` (`DROPOUTS`) follows the one connection that's up and logs each time
+  it's lost to `dropouts.log`. The callers only say `connected`, `lost` or `ended` (the launcher
+  closing it itself, which isn't a drop); a thread then compares the Pi with how it was at the
+  connect: `power_state()`, `cable_state()` (the USB device number changes when a cable comes back)
+  and `kernel_lines()`. `dropout_cause` picks the cause and `dropout_words` the text, when it's
+  shown, so better wording applies to old entries too. Don't let the words claim more than the
+  evidence. A drop is openhood's stream going from `connected` to anything else (it goes to `idle`,
+  waits 5 s and connects again), or openhood exiting; for the ABS live view and the benches, "stopped
+  answering" or the helper dying. `connected.json` is there while connected: if it's still there with
+  another boot id when the launcher starts, the Pi lost power. For this, `GaugeFeed` listens for as
+  long as openhood runs, not only with the gauges open. Nothing here is ever sent to the cable.
 
 ## Safety rules
 
@@ -126,7 +155,8 @@ any new write to either ECU,** and only with exact bytes captured from a real to
 6. **Quiet line before connecting:**
    - The Td5 keeps a session open until the line has been quiet for a few seconds, and every refused
      connect starts the wait again. So the launcher waits 8 s before openhood connects, and restarts
-     openhood after 15 s of quiet if it's refused twice ("last session open").
+     openhood after 15 s of quiet if it's refused twice ("last session open"), whichever screen is
+     open: openhood's own page picks its stream up again by itself.
    - The Wabco unit needs about 25 to 28 s of quiet before it answers a wake-up.
 7. **Web:** bound to 127.0.0.1, with a Host header check, and POSTs need `X-Launcher: 1`.
 
@@ -147,14 +177,25 @@ any new write to either ECU,** and only with exact bytes captured from a real to
   of idling. With Your vehicle set to no air con, the Fault codes screen lists them in grey and
   doesn't count them. In a later session the fuel pump drive open load was stored again, so it
   comes and goes; injector 4 and high speed crank hadn't come back.
+- **Engine faults, 29 Dec 2026:** the fuel pump drive open load (10-02) was stored at the first read.
+  Six minutes later it was current too (14-02) with the engine idling at 751 rpm, and straight after
+  each of three clears. With the engine still running, that points to a coil circuit that makes and
+  breaks, or a pump that gets its power another way (it has an aftermarket immobiliser). Byte 15 bit 6
+  and byte 23 bit 7 went at the first clear; byte 25 bit 5 comes back every time.
+- **Engine ECU type:** an MSB (it refuses the `1A 87` VIN read), so its map can't be written through
+  the diagnostic socket.
 - **Injector balance, cold:** -4, -14, +9, +17, -6. Cylinder 4 is the outlier every time.
 - **ABS faults:** current 01-05, pump failure, pump sticking. Stored 01-05 and 01-07, shuttle valve
   switch long-term failure.
 - **ABS clear (a later session in Dec 2026):** the launcher's Clear codes, `14 FF FF`, worked on
   this Wabco unit. It wasn't refused, and both memories read all zero straight after (current
   01-05 and stored 01-05 and 01-07 before). The traction control light stayed off for about 5
-  minutes of driving, then was on from the next start, which fits an intermittent pump fault. The
-  codes weren't read after that restart.
+  minutes of driving, then was on from the next start, which fits an intermittent pump fault. On
+  29 Dec it had no current faults, with 01-05 and 01-07 stored again. They cleared, and the ABS and
+  traction control lights came back later, though the pump run works (below).
+- **Tests that work on it (29 Dec 2026), as the maintainer heard and saw them:** the ABS pump run
+  (`31 25 08 FA`), the injector click on all five cylinders and the engine warning lamp test. So 01-05
+  isn't the pump's fuse, relay or a dead motor. Look at its plug, its earth and its voltage under load.
 - **ABS unit:** software KRDE14A0, EBTE87A0, CDDE86C0, KWDE11A0. It answers `21 11` and `21 42` to
   `21 50`. It refuses `21 3B`, `54`, `56` and `58`, which is why the Dashboard's ABS screen keeps
   dropping its connection.
@@ -183,11 +224,14 @@ Leijoma/discovery2-diag#6. Read with their own read-only script and a scope, not
 
 ## Not yet confirmed
 
-- Whether a Defender's Wabco unit accepts `31 25 08 FA` (proven on a Discovery 2 only), and whether
-  `FA` makes it a timed run. `14 FF FF` is now proven on the reference Defender too.
-- The engine output tests, the injector click and both bleeds: the bytes are discovery2-diag's
-  captures from the factory tool on a Discovery 2 Td5 and its Wabco unit. How long each output
-  runs, and whether `49 C4` in the power bleed is a 2.5 s run time (`0x9C4` = 2500), aren't known.
+- Whether the `FA` in the pump run `31 25 08 FA` makes it a timed run.
+- On a Defender: the fuel pump, glow plug, rev counter and temp gauge tests, and both bleeds. The
+  bytes are discovery2-diag's captures from the factory tool on a Discovery 2 Td5 and its Wabco unit.
+  How long each output runs, and whether `49 C4` in the power bleed is a 2.5 s run time (`0x9C4` =
+  2500), aren't known.
+- The engine faults' numbers (`fault_number`: byte then bit in the `21 3B` block, both from 1). They're
+  worked out from two codes owners post, 28-7 (topside switch) and 04-01 (inlet air temperature), and
+  haven't been read side by side with a Nanocom.
 - Scales and order:
   - `21 50` at ×0.019 V.
   - `21 44` byte 12 at ×1/16 for the battery.
@@ -212,7 +256,9 @@ Leijoma/discovery2-diag#6. Read with their own read-only script and a scope, not
   pyserial there.
 - **Control files** in `test/state`:
   - `pedal`: the `21 1E` answer for the brake test.
-  - `gaugemode`: `live`, `failed` or `refused`, for the fake openhood.
+  - `gaugemode`: `live`, `failed`, `refused`, `drop` (loses the car after 4 s, once, and finds it
+    again) or `die` (loses it, then exits), for the fake openhood. Read when it starts.
+  - `throttled`: the fake `vcgencmd get_throttled` answer, `throttled=0x50005` for a power dip.
   - `ecumode`: `nnn`, `msb` or `dead`.
   - `ecunames`: the tune names to return.
   - `serial.log`: every frame written to the "cable".
@@ -251,16 +297,22 @@ Leijoma/discovery2-diag#6. Read with their own read-only script and a scope, not
     copy that crashes or never serves, an older commit, a deleted branch, no network, the cable in
     use). Also `--check`, `--update` and `--rollback` with no launcher running, with one from before
     updates (404), and with a running one that restarts itself in the same process.
-  - `test_history.py`: what's saved and what isn't (no answer, pump runs), reports grouping by the
+  - `test_history.py`: what's saved and what isn't (no answer, live views, bleeds, tests that were
+    never sent), the tests' answers and that they stay out of the fault counts, reports grouping by the
     15-minute gap, reg and mileage checks, report ids that can't leave the folder, the report page
     (escaped), its PDF through Playwright's Chromium, the USB copy through the fake `lsblk` and
     `udisksctl` (and never the boot disk), and clearing each kind of log.
+    And what's changed since the last check: each kind of change, clears, lists that didn't come
+    back, a wrong clock, reports from before jobs were numbered, and another vehicle's.
+  - `test_dropouts.py`: each cause of a lost connection staged at the Pi's end, what isn't a drop
+    (Stop, never connected, the launcher restarting), the Pi losing power, and the fake openhood
+    dropping, exiting, being stopped and being killed. Needs port 4848 free.
   - `test_recording.py`: the drive log and diagnostic data files, the lines from before Record,
-    reconnects and openhood restarts, the 200 MB limit and Mark.
+    reconnects and openhood restarts, the 200 MB limit, Mark, and no recording until it's connected.
   - `test_screens.py`: Playwright at 1000x600 over every screen, Fault codes, Update, History (with
-    the keypad, a PDF and a USB copy), Storage, and Record with diagnostic data and Mark included, with screenshots in `test/screens/`.
+    the keypad, a PDF and a USB copy), Storage, Lost connections, and Record with diagnostic data and Mark included, with screenshots in `test/screens/`.
     Also that Back goes to the screen you came from (Pump run from Home goes back Home, from ABS
-    check back to ABS check), and Back, Back walks back out. Needs ports 8000 and 4848 free.
+    check back to ABS check), Back, Back walks back out, and a slow tap isn't lost to a poll. Needs ports 8000 and 4848 free.
     Skipped without Playwright. The launcher's PDFs use Playwright's Chromium (`TD5_CHROMIUM_BIN`).
     With `TD5_CHROMIUM` pointing at a full Chromium, the browser's own `favicon.ico` 404 fails the
     console check: use Playwright's headless shell.
@@ -293,7 +345,9 @@ ssh -t td5@10.42.0.1 sudo reboot
 Logs on the Pi:
 - `~/td5-logs`: tool logs (a big one rolls over to `.log.old` when the tool next starts) and recorded drives.
 - `~/td5-logs/history`: the fault history, one JSON a report, plus PDFs. Saved by `History.add` at
-  the end of the engine read and clear, the ABS check and the ABS clear (not the pump run or live view).
+  the end of the engine read and clear, the ABS check and the ABS clear, and by `save_test` after
+  each output test, injector click and ABS pump run that was sent (not the bleeds or the live view).
+- `~/td5-logs/dropouts.log`: the lost connections, one JSON line each. Cleared with the tool logs.
 - `~/td5-launcher/vehicle.json`: Your vehicle (model, air con, reg).
 - `~/discovery2-diag/logs`: raw K-line traffic.
 - `~/td5-launcher/ecu-info.json`: the ECU info read.
@@ -302,8 +356,8 @@ The Pi has no time source on its hotspot, so log timestamps can be days out.
 
 ## Open work
 
-1. **Confirm on a Defender and a Discovery 2:** the pump run and both bleeds on a Defender's Wabco unit,
-   the engine output tests and injector clicks, the wheel order (spin a known wheel in Live view),
+1. **Confirm on a Defender and a Discovery 2:** both bleeds on a Defender's Wabco unit, the fuel pump,
+   glow plug, rev counter and temp gauge tests, the wheel order (spin a known wheel in Live view),
    the shuttle switch bit (press the brake pedal in Live view), the scales, and that the Dashboard
    still reads both units through its guard.
 2. **Pin versions:** use known-good versions of discovery2-diag and openhood. "Update tools" pulls the
@@ -311,11 +365,10 @@ The Pi has no time source on its hotspot, so log timestamps can be days out.
    `Serial.write`, so a discovery2-diag that wrote to the port another way (its own file handle,
    a C library) would go around them, the Dashboard's included. Rerun the guard tests after an
    update.
-3. **Record** should refuse, or say so, when openhood isn't connected. Today that gives an empty CSV.
-4. **Record a drive with boost**, as diagnostic data with marks, and check the wastegate control
+3. **Record a drive with boost**, as diagnostic data with marks, and check the wastegate control
    and the air mass sensor voltage against boost and air mass. Then drop "unconfirmed" from the page, or the values if they're wrong.
-5. **Maybe:** shut down when the ignition goes off (CarPiHAT PRO 5 or Witty Pi 5), once the
+4. **Maybe:** shut down when the ignition goes off (CarPiHAT PRO 5 or Witty Pi 5), once the
    maintainer picks the hardware.
-6. **A Discovery 2 read:** nothing has been run on a Discovery 2 with this launcher yet. Readings
+5. **A Discovery 2 read:** nothing has been run on a Discovery 2 with this launcher yet. Readings
    from one (ECU info, a fault read, diagnostic data) would show whether its later ECUs need
    anything different.

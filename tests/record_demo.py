@@ -137,7 +137,7 @@ def abs_tour(page):
     ts.abs_result(page)
     ts.abs_live(page)
     page.wait_for_timeout(4000)
-    ts.pump_result(page)
+    ts.pump_heard(page)
 
 
 def outputs_tour(page):
@@ -148,7 +148,9 @@ def outputs_tour(page):
     for cmd in page.eval_on_selector_all("[data-ot]", "(bs) => bs.map((b) => b.dataset.ot)"):
         page.click(f"[data-ot='{cmd}']")
         ts.wait_api(page, "/api/bench/engine", lambda st: not st["busy"] and any(r["cmd"] == cmd for r in st["results"]))
-        page.wait_for_timeout(700)
+        page.wait_for_timeout(1200)
+        page.click("#ot-note [data-worked='true']")
+        page.wait_for_timeout(1200)
     page.wait_for_timeout(1500)
 
 
@@ -187,6 +189,7 @@ def history_tour(page):
     ts.history_mileage(page)
     ts.history_pdf(page)
     ts.history_usb(page)
+    ts.drops(page)
     ts.storage(page)
     page.wait_for_timeout(1000)
 

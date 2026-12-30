@@ -21,8 +21,9 @@ sent anywhere.
 ## Supported vehicles
 
 - **Defender Td5:** tested on a 1999 Defender with an early engine ECU. All the reads, the
-  engine fault clear and the ABS clear codes work. Not tried on a Defender yet: the engine output
-  tests and injector click, and the ABS pump run and bleeds.
+  engine fault clear, the injector clicks, the warning lamp test, the ABS clear codes and the ABS
+  pump run work. Not tried on a Defender yet: the other output tests (fuel pump, glow plugs, rev
+  counter and temp gauge) and the ABS bleeds.
 - **Discovery 2 Td5:** not tried with this launcher yet. It has the same engine ECU family and a
   Wabco ABS unit too. The bytes for the output tests, injector click, ABS clear codes, pump run
   and bleeds are discovery2-diag's captures from the factory tool on a Discovery 2 Td5.
@@ -48,12 +49,19 @@ and **ABS**.
   running) and the coolant, read in one go and shown on one page. Read-only.
 - **Fault codes:** reads the engine ECU's and the ABS unit's faults side by side, current and
   stored, and clears either one after a confirm. A clear reads the codes before and after, so you
-  see what went and what came straight back. **Read both** reads the engine, then the ABS.
+  see what went and what came straight back. **Read both** reads the engine, then the ABS. Every
+  read, here and in Quick check, is compared with the last one on that unit: what's new, what's gone,
+  and what's back since the codes were cleared. The report says so too. Engine faults have their
+  numbers too, in the format a Nanocom shows them (10-02), to search forums for.
 - **History:** every engine and ABS read and clear is saved by itself, as a report with the date,
-  the reg and the ECU's names. Reads within 15 minutes of each other share a report. Add the
+  the reg and the ECU's names, and so are the output tests, injector clicks and the ABS pump run.
+  Jobs within 15 minutes of each other share a report. Add the
   mileage, **Save PDF** (made by the Pi's own Chromium), or **Copy to USB** stick. **Storage**
   shows what the history, recorded drives and tool logs take up, and deletes them after a
   confirm.
+- **Lost connections** (from History): each time a working connection drops, when it was, for how
+  long, and what the Pi found at its own end: its power dipped, the USB cable disappeared, openhood
+  stopped, or none of those, so the ECU itself went quiet. Nothing extra is sent to the vehicle.
 - **Gauges:** rev counter, boost, coolant, battery, road speed and more, live from the engine ECU
   through openhood. An engine check page shows injector balance, the accelerator pedal tracks,
   manifold pressure, air mass, fuel injected and the wastegate control. **Record** saves a drive
@@ -62,7 +70,8 @@ and **ABS**.
   throttle, lift off, steady cruise, something odd) in both files.
 - **Output tests:** connect once, then fuel pump, glow plugs, warning lamp, rev counter, temp gauge
   and an injector click for each cylinder, with the engine stopped. The battery is watched while
-  each runs, so a glow plug or fuel pump that draws nothing shows up.
+  each runs, so a glow plug or fuel pump that draws nothing shows up. After each one, say whether
+  it worked: the answer goes in the History report.
 - **Brake switch test:** four pedal readings through the engine ECU, with a pass or fail.
 - **ABS check:** reads the Wabco unit's current and stored faults, with a live view of the wheel
   sensors and battery. From there, **Clear codes** and **Run pump** each ask first.

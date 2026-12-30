@@ -42,6 +42,32 @@ def test_wabco_reads_only_the_16_byte_block(launcher):
     assert launcher.decode_wabco("00" * 16 + "ffff") == []
 
 
+# --- engine fault numbers -----------------------------------------------------------------
+
+@pytest.mark.parametrize("byte,bit,num", [
+    (27, 6, "28-07"),      # owners post 28-7 for the topside switch
+    (3, 0, "04-01"),       # and 04-01 for the inlet air temperature
+    (9, 1, "10-02"), (11, 1, "12-02"), (13, 1, "14-02"),      # fuel pump drive open load
+    (0, 0, "01-01"), (34, 7, "35-08"),
+])
+def test_engine_fault_numbers(launcher, byte, bit, num):
+    assert launcher.fault_number(byte, bit) == num
+
+
+def test_engine_faults_keep_their_own_number(launcher):
+    b = launcher.group_engine_faults(
+        ["fuel pump drive open load (Logged)", "fuel pump drive open load (Current)", "byte15.bit6"], "", [[9, 1], [13, 1]])
+    assert b["stored"] == [{"text": "fuel pump drive open load", "kind": "fuelpump", "num": "10-02"}]
+    assert b["current"] == [{"text": "fuel pump drive open load", "kind": "fuelpump", "num": "14-02"}]
+    assert b["unnamed"] == [{"text": "byte 15, bit 6", "num": "16-07"}]
+    assert not any("code" in f for k in b for f in b[k])       # What's changed goes by the name
+
+
+def test_engine_faults_without_places_have_no_number(launcher):
+    b = launcher.group_engine_faults(["air conditioning fan drive open load (Current)"], "", None)
+    assert b["current"] == [{"text": "air conditioning fan drive open load", "kind": "aircon"}]
+
+
 # --- wheel speeds and sensor volts (21 43, 21 50) -------------------------------------------
 
 @pytest.mark.parametrize("speeds,still", [

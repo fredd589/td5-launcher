@@ -149,6 +149,30 @@ def test_demo_gauges_live_record_and_mark(demo):
     assert not page.errors and not page.leaked, (page.errors, page.leaked)
 
 
+def test_demo_asks_if_a_test_worked(demo):
+    page = demo
+    page.click("#open-outputs")
+    page.click("#ot-conn")
+    page.wait_for_selector("[data-ot='injector_1']:not([disabled])", timeout=20000)
+    for answer, shown in (("true", "Clicked"), ("false", "No click")):     # run again, asked again
+        page.click("[data-ot='injector_1']")
+        page.wait_for_selector("#ot-note [data-worked='true'][aria-pressed='false']", timeout=20000)
+        page.click(f"#ot-note [data-worked='{answer}']")
+        wait_text(page, "[data-ot='injector_1']", shown, timeout=5000)
+        assert "Saved in the History report." in page.inner_text("#ot-note")
+    page.click("#home")
+    page.click("#open-pump")
+    page.click("#abstool-go")
+    page.wait_for_selector("#abstool-body [data-worked='true']", timeout=30000)
+    page.click("#abstool-body [data-worked='true']")
+    wait_text(page, "#abstool-body .lamp", "Heard", timeout=5000)
+    page.click("#home")
+    page.click("#open-history")
+    wait_text(page, "#hist-list", "Tests: \\d+ worked")
+    assert "Engine ECU, output tests" in (page.get_attribute("#hist-frame", "srcdoc") or "")
+    assert not page.errors and not page.leaked, (page.errors, page.leaked)
+
+
 def test_demo_history_shows_its_reports(demo):
     page = demo
     page.click("#open-history")
@@ -161,6 +185,18 @@ def test_demo_history_shows_its_reports(demo):
     page.wait_for_timeout(500)
     assert page.text_content("#veh-name") == "Discovery 2 Td5, no air con"
     assert not page.errors and not page.leaked, (page.errors, page.leaked)
+
+
+def test_demo_shows_the_lost_connections_and_what_changed(demo):
+    page = demo
+    page.click("#home")
+    page.click("#open-history")
+    page.click("#open-drops")
+    wait_text(page, "#drop-list", "The Pi's power dipped")
+    page.click("#home")
+    changes = [f[2].get("changes") for a in recording()["actions"] for f in a["frames"].get("/api/abscheck", [])
+               if isinstance(f[2], dict)]
+    assert any(c and c.get("since") for c in changes)
 
 
 def test_demo_says_what_only_the_pi_can_do(demo):

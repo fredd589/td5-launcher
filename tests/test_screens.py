@@ -268,6 +268,40 @@ def faults_both(page):
     page.wait_for_timeout(1500)
 
 
+def earlier_checks_differ():
+    """Rewrite the last saved read of each unit, so the next one finds changes of every kind."""
+    folder, done = HOME["dir"] / "td5-logs" / "history", set()
+    jobs = [(j["seq"], path, i) for path in folder.glob("*.json") for i, j in enumerate(json.loads(path.read_text())["jobs"])]
+    for _, path, i in sorted(jobs, key=lambda x: -x[0]):
+        rep = json.loads(path.read_text())
+        kind, r = rep["jobs"][i]["kind"], rep["jobs"][i]["result"]
+        if not kind.endswith("_read") or kind in done:
+            break
+        done.add(kind)
+        if kind == "abs_read":
+            r["current"]["faults"] = []
+            r["logged"]["faults"].append({"code": "04-05", "text": "FL wheel sensor - output low", "kind": ""})
+        else:
+            r["faults"].update(raw="", stored=[{"text": "MAF sensor, signal low", "kind": ""}])
+        path.write_text(json.dumps(rep))
+    assert done == {"abs_read", "engine_read"}
+
+
+def faults_changed(page):
+    earlier_checks_differ()
+    faults_both(page)
+    text = page.inner_text("#fc-abs-body")
+    assert "Now current" in text and "04-05 FL wheel sensor - output low" in text, text
+    assert "Gone\nMAF sensor, signal low" in page.inner_text("#fc-engine-body .diff")
+
+
+def quick_changed(page):
+    earlier_checks_differ()
+    quick_result(page)
+    text = page.inner_text("#qc-list")
+    assert "1 now current, 1 gone since the last check." in text and "1 gone since the last check." in text, text
+
+
 def quick_start(page): go_home(page); page.click("#open-quick")
 
 
@@ -281,6 +315,22 @@ def quick_result(page):
 
 
 def outputs_start(page): go_home(page); page.click("#open-outputs")
+
+
+def pump_heard(page):
+    pump_result(page)
+    assert "Did you hear the pump?" in page.inner_text("#abstool-body")
+    page.click("#abstool-body [data-worked='true']")
+    page.wait_for_selector("#abstool-body [data-worked='true'][aria-pressed='true']")
+    text = page.inner_text("#abstool-body")
+    assert "measure the voltage at the pump" in text and "fuse and relay. If they're fine" not in text, text
+
+
+def pump_not_heard(page):
+    page.click("#abstool-body [data-worked='false']")
+    page.wait_for_selector("#abstool-body [data-worked='false'][aria-pressed='true']")
+    assert "Check the ABS pump fuse and relay" in page.inner_text("#abstool-body")
+    assert "Still running after 10 seconds? Turn the key off." in page.inner_text("#abstool-body")
 
 
 def history(page): go_home(page); page.click("#open-history"); page.wait_for_timeout(1200)
@@ -328,6 +378,50 @@ def history_usb(page):
 def storage(page): history(page); page.click("#open-storage"); page.wait_for_timeout(800)
 
 
+def gauges_dropped(page):
+    """openhood loses the car while the Pi's power dips: the gauges say so, then it comes back."""
+    state = HOME["state"]
+    api(page, "/api/stop", "POST")
+    (state / "gaugemode").write_text("drop")
+    try:
+        gauges_check(page)
+        page.click("[data-gpage='drive']")
+        page.wait_for_function("() => /Live from/.test(document.querySelector('#g-state').textContent)", timeout=30000)
+        page.wait_for_timeout(1500)
+        (state / "throttled").write_text("throttled=0x50005\n")
+        page.wait_for_function("() => /power dipped/.test(document.querySelector('#g-state').textContent)", timeout=30000)
+    finally:
+        (state / "gaugemode").write_text("live")
+        (state / "throttled").unlink(missing_ok=True)
+
+
+def drops_samples():
+    """One lost connection of each kind, as the launcher logs them."""
+    now, fine = time.time(), {"now": False, "earlier": False}
+    base = {"clock_ok": True, "back": None, "exited": False, "said": "", "cable": True, "cable_changed": False,
+            "power": fine, "power_before": fine, "kernel": [], "unit": "engine", "via": "openhood"}
+    lost = "Lost the car (no answer from the car). Trying again in 5 s."
+    return [{**base, "id": str(n), "at": now - ago, **e} for n, (ago, e) in enumerate([
+        (9 * 86400, {"unit": "abs", "via": "the ABS live view", "lasted": 48, "moved": True, "said": "The ABS unit stopped answering."}),
+        (8 * 86400, {"lasted": 400, "exited": True, "said": "TypeError: Cannot read properties of undefined"}),
+        (3 * 86400, {"restart": True}),
+        (2 * 86400, {"lasted": 1310, "rpm": 0, "speed": 0, "battery": 12.3, "said": lost}),
+        (90000, {"lasted": 760, "rpm": 2150, "speed": 77, "battery": 13.9, "cable_changed": True, "back": 21.4, "said": lost,
+                 "kernel": [{"t": 1, "text": "usb 1-1.2: USB disconnect, device number 4"},
+                            {"t": 2, "text": "ftdi_sio ttyUSB0: FTDI USB Serial Device converter now disconnected from ttyUSB0"}]}),
+        (3600, {"lasted": 95, "rpm": 780, "speed": 0, "battery": 13.8, "power": {"now": False, "earlier": True}, "back": 8.2,
+                "said": lost, "kernel": [{"t": 1, "text": "hwmon hwmon1: Undervoltage detected!"}]})])]
+
+
+def drops(page):
+    (HOME["dir"] / "td5-logs" / "dropouts.log").write_text("".join(json.dumps(e) + "\n" for e in drops_samples()))
+    history(page)
+    page.click("#open-drops")
+    page.wait_for_timeout(800)
+    assert page.eval_on_selector_all("#drop-list .lamp", "els => els.map((e) => e.textContent)") == \
+        ["Power", "USB cable", "Went quiet", "Pi off", "openhood", "Went quiet"]
+
+
 def storage_confirm(page): storage(page); page.click("[data-st='logs-ask']")
 
 
@@ -336,10 +430,26 @@ def outputs_ran(page):
     page.click("#ot-conn")
     wait_api(page, "/api/bench/engine", lambda st: st["ready"])
     page.wait_for_timeout(1200)
-    for cmd in ("injector_2", "glow_plugs"):
+    for cmd, answer, shown in (("injector_2", "true", "Clicked"), ("glow_plugs", "false", "Didn't work")):
         page.click(f"[data-ot='{cmd}']")
         wait_api(page, "/api/bench/engine", lambda st: not st["busy"] and any(r["cmd"] == cmd for r in st["results"]))
+        page.click(f"#ot-note [data-worked='{answer}']", timeout=5000)
+        page.wait_for_selector(f"#ot-note [data-worked='{answer}'][aria-pressed='true']", timeout=5000)
+        assert shown in page.inner_text(f"[data-ot='{cmd}']")
+    assert "Saved in the History report." in page.inner_text("#ot-note")
     page.wait_for_timeout(1200)
+
+
+def history_tests(page):
+    """The tests just run are in the newest report, with what was said about them."""
+    history(page)
+    rep = api(page, "/api/history")["reports"][0]
+    assert rep["tests"] == {"worked": 1, "failed": 2, "unknown": 0}, rep
+    assert "Tests: 1 worked, 2 didn't" in page.inner_text("#hist-list li:first-child")
+    text = page.frame_locator("#hist-frame").locator("body").inner_text()
+    for part in ("Engine ECU, output tests", "Injector 2", "Yes", "Glow plugs", "No", "ABS, pump run"):
+        assert part in text, (part, text)
+    page.frame_locator("#hist-frame").locator("table.tests").last.scroll_into_view_if_needed()
 
 
 def bleed_start(page): go_home(page); page.click("#open-bleed")
@@ -400,13 +510,16 @@ SCREENS = [("home", home, True), ("vehicle", vehicle_unset, True), ("vehicle-set
            ("brake", brake, False), ("abs", abs_start, False), ("abs-result", abs_result, False),
            ("abs-live", abs_live, False), ("abs-clear-confirm", clear_confirm, False),
            ("abs-pump-confirm", pump_confirm, False), ("abs-pump-result", pump_result, False),
+           ("abs-pump-heard", pump_heard, False), ("abs-pump-not-heard", pump_not_heard, False),
            ("ecu-info-saved", ecu_saved, False), ("quick", quick_start, False),
            ("quick-result", quick_result, False), ("faults", faults_start, False),
            ("faults-engine-read", faults_engine_read, False),
            ("faults-engine-clear-confirm", faults_engine_confirm, False),
            ("faults-engine-cleared", faults_engine_cleared, False), ("faults-abs-cleared", faults_abs_cleared, False),
-           ("faults-both", faults_both, False),
+           ("faults-both", faults_both, False), ("faults-changed", faults_changed, False),
+           ("quick-changed", quick_changed, False),
            ("outputs", outputs_start, False), ("outputs-ran", outputs_ran, False),
+           ("history-tests", history_tests, True),
            ("bleed", bleed_start, False), ("bleed-running", bleed_running, False), ("bleed-done", bleed_done, False),
            ("updates-not-set-up", updates_not_set_up, False), ("updates", updates, False),
            ("updates-checked", updates_checked, False), ("updates-installed", updates_installed, False),
@@ -414,6 +527,7 @@ SCREENS = [("home", home, True), ("vehicle", vehicle_unset, True), ("vehicle-set
            ("history-reg-saved", history_reg_saved, True), ("history-mileage", history_mileage, True),
            ("history-pdf", history_pdf, True), ("history-usb", history_usb, True),
            ("storage", storage, True), ("storage-confirm", storage_confirm, True),
+           ("gauges-dropped", gauges_dropped, True), ("drops", drops, False),
            ("home-after-faults", home, True)]
 
 
@@ -454,6 +568,7 @@ BACK_TRIPS = [
     (["#open-quick", "[data-qc='faults']"], "faults", "quick"), (["#open-quick", "[data-qc='abs']"], "abs", "quick"),
     (["#open-quick", "[data-qc='ecu']"], "ecu", "quick"), (["#open-faults", "#gauges-nav"], "gauges", "faults"),
     (["#open-history"], "history", "chooser"), (["#open-history", "#open-storage"], "storage", "history"),
+    (["#open-history", "#open-drops"], "drops", "history"),
     (["#open-quick", "#qc-report"], "history", "quick"), (["#open-faults", "#fc-report"], "history", "faults"),
     (["#open-vehicle"], "vehicle", "chooser"),
 ]
@@ -507,6 +622,33 @@ def test_diagnostic_recording_keeps_every_line_and_the_marks(page):
     assert text.index("# Record pressed") < text.index(" MARK 1 Idle")
     rows = (logs / diag.name.replace("-diagnostic.txt", ".csv")).read_text().splitlines()
     assert rows[0].endswith(",mark") and sum(r.endswith(",1 Idle") for r in rows) == 1
+    assert not page.errors
+
+
+def test_a_slow_tap_isnt_lost(page):
+    """The screens that poll draw their buttons again every second. A finger that was down at that
+    moment used to lose its tap, on the bleed's Stop button too."""
+    def slow_tap(selector):
+        box = page.locator(selector).bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.down()
+        page.wait_for_timeout(2300)          # at least two polls
+        page.mouse.up()
+
+    bleed_start(page)
+    page.click("#bl-conn")
+    wait_api(page, "/api/bench/abs", lambda st: st["ready"])
+    page.wait_for_timeout(1200)
+    slow_tap("[data-bl='power_bleed']")
+    page.wait_for_selector("[data-bl='power_stop']", timeout=5000)
+    slow_tap("[data-bl='power_stop']")
+    st = wait_api(page, "/api/bench/abs", lambda st: not st["busy"])
+    assert st["results"][-1]["stopped_by"] and st["results"][-1]["ran"] < 9, st["results"]
+    faults_start(page)
+    page.wait_for_timeout(1200)
+    slow_tap("[data-fc='engine-ask']")
+    page.wait_for_selector("[data-fc='engine-cancel']", timeout=3000)
+    page.click("[data-fc='engine-cancel']")
     assert not page.errors
 
 

@@ -515,10 +515,322 @@ def test_finished_jobs_save_themselves(launcher, hist, monkeypatch, job, args, m
     assert rid and [x["kind"] for x in hist.get(rid)["jobs"]] == [kind]
 
 
-def test_pump_runs_and_live_views_arent_saved(launcher, hist, monkeypatch):
-    lines = ["ABSTOOL " + json.dumps({"mode": "pump", "before": {}, "after": {}})]
+def run_abs_tool(launcher, monkeypatch, mode, result):
+    lines = ["ABSTOOL " + json.dumps({"mode": mode, **result})]
     monkeypatch.setattr(launcher.subprocess, "Popen", lambda *a, **k: FakeHelper(lines))
     monkeypatch.setattr(launcher.MGR, "stop", lambda: None)
-    monkeypatch.setattr(launcher.ABS_TOOLS, "saved", None)
-    launcher.ABS_TOOLS._run("/dev/null", "pump")
-    assert launcher.ABS_TOOLS.state()["saved"] is None and hist.listing()["reports"] == []
+    for k, v in (("saved", None), ("changed", None), ("result", None), ("error", None), ("mode", mode)):
+        monkeypatch.setattr(launcher.ABS_TOOLS, k, v)
+    launcher.ABS_TOOLS._run("/dev/null", mode)
+    return launcher.ABS_TOOLS.state()
+
+
+# --- tests: the output tests, the injector clicks and the ABS pump run ---------------------------
+
+FAULTS_01_05 = {"current": "00", "logged": "10"}
+
+
+def bench_result(launcher, monkeypatch, *results, bench="engine"):
+    """Feed a bench its helper's RESULT lines, as if its tests had just run."""
+    b = launcher.BENCHES[bench]
+    monkeypatch.setattr(b, "results", [])
+    for r in results:
+        b._take("RESULT " + json.dumps(r))
+    return b.state()["results"]
+
+
+def output(cmd, **more):
+    return {"cmd": cmd, "before": {"rpm": 0, "volts": 12.61}, "done": True, "answer": "70", "volts": [12.4, 11.93, 12.5], **more}
+
+
+def test_a_live_view_isnt_saved(launcher, hist, monkeypatch):
+    st = run_abs_tool(launcher, monkeypatch, "watch", {"before": {}, "after": {}})
+    assert st["saved"] is None and hist.listing()["reports"] == []
+
+
+def test_the_pump_run_is_saved_and_asks_if_it_was_heard(launcher, hist, monkeypatch):
+    st = run_abs_tool(launcher, monkeypatch, "pump", {"done": True, "before": FAULTS_01_05, "after": FAULTS_01_05})
+    where = st["result"]["saved"]
+    assert st["saved"] == where["id"] and st["result"]["worked"] is None and st["changes"] is None
+    job = hist.get(where["id"])["jobs"][0]
+    assert (job["kind"], job["seq"], job["worked"]) == ("test_abs", where["seq"], None) and "changes" not in job
+    launcher.note_test(where["id"], where["seq"], True)
+    assert launcher.ABS_TOOLS.state()["result"]["worked"] is True          # the screen's copy too
+    assert hist.get(where["id"])["jobs"][0]["worked"] is True
+
+
+@pytest.mark.parametrize("why", ["standstill", "running", "no rpm"])
+def test_a_test_that_was_never_sent_isnt_saved(launcher, hist, monkeypatch, why):
+    st = run_abs_tool(launcher, monkeypatch, "pump", {"refused": why, "before": {}, "after": {}})
+    r = bench_result(launcher, monkeypatch, {"cmd": "fuel_pump", "before": {"rpm": 751, "volts": 13.5}, "refused": why})
+    assert "saved" not in st["result"] and "saved" not in r[0] and hist.listing()["reports"] == []
+
+
+def test_output_tests_are_saved_each_with_its_answer(launcher, hist, monkeypatch):
+    r = bench_result(launcher, monkeypatch, output("injector_1"), output("injector_2"), output("mil_lamp"),
+                     {"cmd": "fuel_pump", "before": {"rpm": 0, "volts": 12.6}, "refused": "NRC 0x22"})
+    assert [x["cmd"] for x in r] == ["injector_1", "injector_2", "mil_lamp", "fuel_pump"]
+    assert len({x["saved"]["id"] for x in r}) == 1 and [x["saved"]["seq"] for x in r] == [1, 2, 3, 4]
+    launcher.note_test(r[0]["saved"]["id"], 1, True)
+    launcher.note_test(r[0]["saved"]["id"], 2, False)
+    assert [x["worked"] for x in launcher.BENCHES["engine"].state()["results"]] == [True, False, None, None]
+    s = hist.listing()["reports"][0]
+    assert s["tests"] == {"worked": 1, "failed": 1, "unknown": 2} and s["engine"] is s["abs"] is None
+    page = launcher.report_html(hist.get(s["id"]))
+    assert "<h1>Test report</h1>" in page and page.count("<h2>Engine ECU, output tests</h2>") == 1
+    for row in ("<td>Injector 1</td><td>Ran. Battery 12.6 V, lowest 11.9 V</td><td>Yes</td>",
+                '<td>Injector 2</td><td>Ran. Battery 12.6 V, lowest 11.9 V</td><td><span class="bad">No</span></td>',
+                "<td>Engine warning lamp</td><td>Ran. Battery 12.6 V, lowest 11.9 V</td><td>Not noted</td>",
+                "<td>Fuel pump</td><td>The engine ECU refused it</td><td>-</td>"):
+        assert row in page, row
+    assert "noted at the vehicle" in page and "\u2014" not in page
+
+
+def test_the_bleeds_arent_saved(launcher, hist, monkeypatch):
+    r = bench_result(launcher, monkeypatch, {"cmd": "power_bleed", "done": True, "ran": 10.0}, bench="abs")
+    assert "saved" not in r[0] and hist.listing()["reports"] == []
+
+
+def test_a_test_run_twice_counts_once_and_keeps_the_last_answer(launcher, hist, monkeypatch):
+    r = bench_result(launcher, monkeypatch, output("fuel_pump"), output("fuel_pump"), output("fuel_pump"))
+    rid = r[0]["saved"]["id"]
+    launcher.note_test(rid, 1, False)
+    assert hist.listing()["reports"][0]["tests"] == {"worked": 0, "failed": 1, "unknown": 0}
+    launcher.note_test(rid, 2, True)          # fixed, and tried again
+    assert hist.listing()["reports"][0]["tests"] == {"worked": 1, "failed": 0, "unknown": 0}
+
+
+def test_tests_dont_count_as_faults_or_changes(launcher, hist, monkeypatch):
+    hist.add("abs_read", abs_read([], ["01-05"]))
+    before = hist.listing()["reports"][0]
+    run_abs_tool(launcher, monkeypatch, "pump", {"done": True, "before": {"current": "00", "logged": "00"},
+                                                 "after": {"current": "00", "logged": "00"}})
+    bench_result(launcher, monkeypatch, output("fuel_pump"))
+    after = hist.listing()["reports"][0]
+    assert after["id"] == before["id"] and after["abs"] == before["abs"] == {"current": 0, "stored": 1}
+    assert after["engine"] is None and after["tests"] == {"worked": 0, "failed": 0, "unknown": 2}
+    rid = hist.add("abs_read", abs_read([], ["01-05"]))
+    ch = hist.changes(rid)
+    assert changed(ch) == {} and not ch["since"]["cleared"]      # against the read, not the pump run
+    page = launcher.report_html(hist.get(rid))
+    assert "<h1>Fault report</h1>" in page and "<h2>ABS, pump run</h2>" in page and "<td>Pump run</td><td>Ran</td>" in page
+
+
+def test_an_answer_makes_the_pdf_out_of_date(launcher, hist, monkeypatch):
+    saved = bench_result(launcher, monkeypatch, output("mil_lamp"))[0]["saved"]
+    pdf = launcher.HISTORY_DIR / f"{saved['id']}.pdf"
+    pdf.write_bytes(b"x" * 300)
+    assert hist.listing()["reports"][0]["noted"] is None
+    launcher.note_test(saved["id"], saved["seq"], True)
+    assert not pdf.exists() and hist.listing()["reports"][0]["noted"]
+
+
+def test_only_a_test_can_be_answered_and_only_yes_or_no(launcher, hist, monkeypatch):
+    rid = hist.add("abs_read", ABS_READ)
+    with pytest.raises(launcher.LaunchError, match="isn't in the report"):
+        launcher.note_test(rid, 1, True)
+    seq = bench_result(launcher, monkeypatch, output("mil_lamp"))[0]["saved"]["seq"]
+    for bad in (None, "yes", 1):
+        with pytest.raises(launcher.LaunchError, match="either worked or"):
+            launcher.note_test(rid, seq, bad)
+    with pytest.raises(launcher.LaunchError, match="has gone"):
+        launcher.note_test("20200101-000000", 1, True)
+    assert hist.listing()["reports"][0]["tests"] == {"worked": 0, "failed": 0, "unknown": 1}
+
+
+def test_a_test_still_runs_when_history_cant_be_written(launcher, hist, monkeypatch, capsys):
+    monkeypatch.setattr(launcher, "write_json", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+    r = bench_result(launcher, monkeypatch, output("mil_lamp"))
+    assert r[0]["done"] and "saved" not in r[0]
+
+
+def test_a_job_from_a_newer_launcher_doesnt_break_the_report(launcher, hist):
+    rid = hist.add("abs_read", ABS_READ)
+    path = launcher.HISTORY_DIR / f"{rid}.json"
+    rep = json.loads(path.read_text())
+    rep["jobs"].append({"kind": "road_test", "at": rep["updated"], "clock_ok": True, "seq": 2,
+                        "result": {"after": {"current": "00", "logged": "00"}}})
+    path.write_text(json.dumps(rep))
+    page = launcher.report_html(hist.get(rid))
+    assert "01-05" in page and page.count("<section>") == 1                    # left out, not guessed at
+    assert hist.listing()["reports"][0]["abs"] == {"current": 0, "stored": 1}  # nor counted as an ABS read
+
+
+def test_answering_a_test_over_the_web(launcher, hist, server, monkeypatch):
+    saved = bench_result(launcher, monkeypatch, output("mil_lamp"))[0]["saved"]
+    status, body = post(server, f"/api/history/{saved['id']}/test", {"seq": saved["seq"], "worked": True})
+    assert status == 200 and body["tests"] == {"worked": 1, "failed": 0, "unknown": 0}
+    status, body = post(server, f"/api/history/{saved['id']}/test", {"seq": 99, "worked": True})
+    assert status == 409 and "isn't in the report" in body["error"]
+
+
+def test_engine_faults_show_their_numbers_in_the_report(launcher, hist):
+    b = launcher.group_engine_faults(["fuel pump drive open load (Logged)", "byte15.bit6"], "", [[9, 1]])
+    rid = hist.add("engine_read", {"mode": "read", "faults": {"raw": "00", "names": ["x"], **b}})
+    page = launcher.report_html(hist.get(rid))
+    assert '<li><span class="code">10-02</span>fuel pump drive open load</li>' in page
+    assert "Set bits with no name: 16-07 (byte 15, bit 6)." in page
+    # one saved before the numbers still shows, without them
+    rid = hist.add("engine_read", ENGINE_READ)
+    assert "<li>MAF sensor, signal low</li>" in launcher.report_html(hist.get(rid))
+
+
+# --- what's changed since the last check -----------------------------------------------------------
+
+def abs_read(current=(), logged=()):
+    f = lambda codes: {"raw": "00", "faults": [{"code": c, "text": f"fault {c}", "kind": ""} for c in codes]}
+    return {"answered": True, "current": f(current), "logged": f(logged)}
+
+
+def abs_clear(before=((), ()), after=((), ()), **more):
+    f = lambda cur, log: {"current": "00", "logged": "00",
+                          "current_faults": [{"code": c, "text": f"fault {c}", "kind": ""} for c in cur],
+                          "logged_faults": [{"code": c, "text": f"fault {c}", "kind": ""} for c in log]}
+    return {"mode": "clear", "done": True, "before": f(*before), "after": after and f(*after), **more}
+
+
+def engine_read(current=(), stored=(), raw="", names=("x",), unnamed=()):
+    f = lambda texts: [{"text": t, "kind": "aircon" if t.startswith("air con") else ""} for t in texts]
+    return {"mode": "read", "faults": {"raw": raw, "names": names and list(names), "current": f(current), "stored": f(stored),
+                                       "unnamed": [{"text": t} for t in unnamed]}}
+
+
+def changed(ch):
+    """{kind of change: codes or names}, only the ones there are."""
+    return {k: [f.get("code") or f["text"] for f in ch[k]] for k in ("new", "back", "current", "stored", "gone") if ch[k]}
+
+
+def last(hist, rid):
+    return hist.changes(rid)
+
+
+def test_the_first_check_has_nothing_to_compare_with(hist):
+    assert last(hist, hist.add("abs_read", abs_read(logged=["01-07"]))) == {"first": True}
+
+
+def test_what_changed_between_two_checks(hist):
+    hist.add("abs_read", abs_read(["01-01", "01-02"], ["01-01", "01-02", "01-03", "01-04"]))
+    ch = last(hist, hist.add("abs_read", abs_read(["01-01", "01-03"], ["01-01", "01-02", "01-03", "01-05"])))
+    assert changed(ch) == {"new": ["01-05"], "gone": ["01-04"], "current": ["01-03"], "stored": ["01-02"]}
+    assert ch["since"]["cleared"] is False and ch["new"][0] == {"code": "01-05", "text": "fault 01-05", "where": "stored"}
+
+
+def test_nothing_changed(hist):
+    hist.add("abs_read", abs_read(["01-01"]))
+    assert changed(last(hist, hist.add("abs_read", abs_read(["01-01"])))) == {}
+
+
+def test_a_code_that_comes_back_after_a_clear(hist):
+    hist.add("abs_read", abs_read([], ["01-07", "01-08"]))
+    hist.add("abs_clear", abs_clear(([], ["01-07", "01-08"])))
+    ch = last(hist, hist.add("abs_read", abs_read([], ["01-07", "02-01"])))
+    assert changed(ch) == {"back": ["01-07"], "new": ["02-01"]} and ch["since"]["cleared"] is True
+
+
+def test_a_code_only_ever_seen_by_a_clear_still_counts_as_seen(hist):
+    hist.add("abs_clear", abs_clear(([], ["01-07"])))
+    assert changed(last(hist, hist.add("abs_read", abs_read([], ["01-07"])))) == {"back": ["01-07"]}
+
+
+def test_a_clear_is_compared_as_it_found_the_unit(hist):
+    hist.add("abs_read", abs_read([], ["01-07"]))
+    ch = last(hist, hist.add("abs_clear", abs_clear(([], ["01-07", "02-01"]))))
+    assert changed(ch) == {"new": ["02-01"]}
+
+
+def test_a_list_that_didnt_come_back_isnt_compared(hist):
+    hist.add("abs_read", abs_read(["01-01"], ["01-01"]))
+    bad = abs_read(["01-01"])
+    bad["logged"] = {"error": "TimeoutError"}
+    assert last(hist, hist.add("abs_read", bad)) is None
+    ch = last(hist, hist.add("abs_read", abs_read([], ["01-01"])))      # with the last complete one
+    assert changed(ch) == {"stored": ["01-01"]}
+
+
+def test_a_clear_with_no_read_after_it_still_counts_as_a_clear(hist):
+    hist.add("abs_read", abs_read([], ["01-01"]))
+    hist.add("abs_clear", abs_clear(([], ["01-01"]), after=None))
+    ch = last(hist, hist.add("abs_read", abs_read()))
+    assert changed(ch) == {"gone": ["01-01"]} and ch["since"]["cleared"] is True
+
+
+def test_the_engine_and_the_abs_dont_mix(hist):
+    hist.add("abs_read", abs_read(["01-01"]))
+    assert last(hist, hist.add("engine_read", engine_read(["MAF sensor"]))) == {"first": True}
+    assert changed(last(hist, hist.add("engine_read", engine_read([], ["MAF sensor", "fuel temp"])))) == \
+        {"new": ["fuel temp"], "stored": ["MAF sensor"]}
+
+
+def test_a_renamed_fault_with_the_same_bytes_isnt_a_change(hist):
+    hist.add("engine_read", engine_read(["MAF sensor"], raw="00 04"))
+    assert changed(last(hist, hist.add("engine_read", engine_read(["air flow sensor"], raw="00 04")))) == {}
+
+
+def test_bits_with_no_names_at_all_arent_compared(hist):
+    hist.add("engine_read", engine_read(["MAF sensor"], raw="00 04"))
+    assert last(hist, hist.add("engine_read", engine_read(raw="00 08", names=None, unnamed=["byte 1, bit 3"]))) is None
+
+
+@pytest.mark.parametrize("aircon,new", [(False, {}), (True, {"new": ["air conditioning fan drive"]})])
+def test_air_con_loads_only_count_when_its_fitted(hist, aircon, new):
+    hist.set_vehicle({"aircon": aircon})
+    hist.add("engine_read", engine_read(raw="00"))
+    assert changed(last(hist, hist.add("engine_read", engine_read(["air conditioning fan drive"], raw="01")))) == new
+
+
+def test_the_order_doesnt_hang_on_the_pis_clock(launcher, hist, monkeypatch):
+    """With no internet the Pi can come up with an old date: the check done last is still the last."""
+    now = [2_000_000_000.0]
+    monkeypatch.setattr(launcher.time, "time", lambda: now[0])
+    hist.add("abs_read", abs_read([], ["01-01"]))
+    now[0] -= 5 * 86400
+    hist.add("abs_read", abs_read([], ["01-02"]))
+    now[0] += 3600
+    ch = last(hist, hist.add("abs_read", abs_read([], ["01-02"])))
+    assert changed(ch) == {} and ch["since"]["at"] == now[0] - 3600
+
+
+def test_reports_from_before_jobs_were_numbered(launcher, hist):
+    rid = hist.add("abs_read", abs_read([], ["01-01"]))
+    age(launcher, rid, launcher.REPORT_GAP + 1)
+    path = launcher.HISTORY_DIR / f"{rid}.json"
+    rep = json.loads(path.read_text())
+    del rep["jobs"][0]["seq"], rep["jobs"][0]["changes"]
+    path.write_text(json.dumps(rep))
+    assert changed(last(hist, hist.add("abs_read", abs_read([], ["01-02"])))) == {"new": ["01-02"], "gone": ["01-01"]}
+
+
+def test_another_vehicles_reports_are_left_out(launcher, hist):
+    hist.set_reg("AB12 CDE")
+    rid = hist.add("abs_read", abs_read([], ["01-01"]))
+    age(launcher, rid, launcher.REPORT_GAP + 1)
+    hist.update(rid, {"reg": "XY99 ZZZ"})
+    assert last(hist, hist.add("abs_read", abs_read([], ["01-01"]))) == {"first": True}
+
+
+def test_a_broken_report_doesnt_stop_the_next_one_saving(launcher, hist, capsys):
+    rid = hist.add("abs_read", abs_read([], ["01-01"]))
+    age(launcher, rid, launcher.REPORT_GAP + 1)
+    (launcher.HISTORY_DIR / "20200101-000000.json").write_text('{"id": "20200101-000000", "jobs": [{"kind": "abs_read"}, 5]}')
+    (launcher.HISTORY_DIR / "20200101-000001.json").write_text("[1]")
+    new = hist.add("abs_read", abs_read([], ["01-02"]))
+    assert new and changed(last(hist, new)) == {"new": ["01-02"], "gone": ["01-01"]}
+
+
+def test_the_report_says_whats_changed(launcher, hist):
+    rid = hist.add("abs_read", abs_read([], ["01-07"]))
+    age(launcher, rid, launcher.REPORT_GAP + 1)
+    assert "Since the check" not in launcher.report_html(hist.get(rid))
+    second = hist.add("abs_read", abs_read([], ["01-07"]))
+    page = launcher.report_html(hist.get(second))
+    assert "Since the check on" in page and "nothing has changed" in page
+    hist.add("abs_clear", abs_clear(([], ["01-07"])))        # same report, nothing new: not said twice
+    page = launcher.report_html(hist.get(second))
+    assert page.count("Since the") + page.count("since the") == 1
+    age(launcher, second, launcher.REPORT_GAP + 1)
+    third = hist.add("abs_read", abs_read(["01-07"], ["01-07"]))
+    page = launcher.report_html(hist.get(third))
+    assert "Since the codes were cleared on" in page and "<b>Back again:</b> 01-07 fault 01-07" in page
+    hist.add("abs_clear", abs_clear((["01-07"], ["01-07", "02-01"])))
+    page = launcher.report_html(hist.get(third))
+    assert "Before this clear, since the check on" in page and "<b>New:</b> 02-01" in page
