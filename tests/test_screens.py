@@ -551,6 +551,38 @@ def updates_installed(page):
     assert st["ok"] and st["installed"]["subject"].startswith("Test: a third version"), st["log"]
 
 
+def gaugevals(**values):
+    """What the fake openhood reads from now on, instead of its made-up drive. Nothing: back to that."""
+    (HOME["state"] / "gaugevals").write_text(json.dumps(values))
+
+
+WARM_IDLE = {"rpm": 760, "speed": 0, "coolant": 88, "battery": 14.1, "boost": 0.02}
+
+
+def road_start(page): go_home(page); page.click("#open-road"); page.wait_for_timeout(1200)
+
+
+def road_running(page):
+    """Driving, then parked and idling, warm."""
+    gaugevals()
+    road_start(page)
+    if page.inner_text("#rt-go") != "Stop":
+        page.click("#rt-go")
+        wait_api(page, "/api/roadtest", lambda st: st["running"] and (st["seconds"] or 0) >= 6)
+    gaugevals(**WARM_IDLE)
+    wait_api(page, "/api/roadtest", lambda st: st["so_far"]["idle"] >= 11)
+    page.wait_for_timeout(1200)
+
+
+def road_report(page):
+    """Stop, the fault read, and the report opens by itself."""
+    road_running(page)
+    page.click("#rt-go")
+    page.wait_for_selector("#history:not([hidden])", timeout=90000)
+    gaugevals()
+    page.wait_for_timeout(1200)
+
+
 SCREENS = [("home", home, True), ("vehicle", vehicle_unset, True), ("vehicle-set", vehicle_set, True),
            ("gauges-driving", gauges_driving, True),
            ("gauges-engine-check", gauges_check, True), ("gauges-record-choose", gauges_record_choose, True),
@@ -578,6 +610,7 @@ SCREENS = [("home", home, True), ("vehicle", vehicle_unset, True), ("vehicle-set
            ("history-pdf", history_pdf, True), ("history-usb", history_usb, True),
            ("storage", storage, True), ("storage-confirm", storage_confirm, True),
            ("gauges-dropped", gauges_dropped, True), ("drops", drops, False),
+           ("road", road_start, True), ("road-running", road_running, True), ("road-report", road_report, True),
            ("home-after-faults", home, True)]
 
 
@@ -843,7 +876,8 @@ def test_every_fault_name_has_checks(page, launcher, d2_copy):
 
 
 MORE = [("#open-quick", "quick"), ("#open-outputs", "outputs"), ("#open-bleed", "bleed"), ("#open-brake", "brake"),
-        ("#open-abs", "abs"), ("#open-ecu", "ecu"), ("#open-faults", "faults"), ("#update", "updates")]
+        ("#open-abs", "abs"), ("#open-ecu", "ecu"), ("#open-faults", "faults"), ("#update", "updates"),
+        ("#open-road", "road")]
 
 
 @pytest.mark.parametrize("tap,name", MORE, ids=[m[1] for m in MORE])
@@ -857,6 +891,84 @@ def test_more_explains_the_screen(page, tap, name):
     looks_right(page, f"more-{name}")
     page.click("#sheet-close")
     assert not page.is_visible("#sheet")
+
+
+def test_a_road_test_is_one_page(page):
+    road_running(page)
+    assert "You can use any screen" in page.inner_text("#rt-state")
+    assert page.locator("#rt-steps .step.done").count() == 1            # warm: the idle needs 30 s
+    go_home(page)
+    assert "Road test" in page.inner_text("#chip-rec") and page.inner_text("#lamp-road") == "Running"
+    assert page.inner_text("#running") == "Road test running" and not page.is_visible("#stop")
+    looks_right(page, "home-road-test")
+    faults_start(page)
+    page.click("[data-fc='engine-read']")                               # the cable is taken
+    page.wait_for_selector("#msg-title:visible")
+    assert "road test is running" in page.inner_text("#msg-text")
+    assert all("409" in e for e in page.errors), page.errors            # that refusal, and nothing else
+    page.errors.clear()
+    page.click("#chip-rec")
+    page.wait_for_timeout(1200)
+    assert visible_panel(page) == "road" and page.inner_text("#rt-go") == "Stop"
+    page.click("#rt-go")
+    page.wait_for_timeout(1500)
+    assert "Reading the engine's fault codes" in page.inner_text("#rt-state") and page.is_disabled("#rt-go")
+    looks_right(page, "road-reading")
+    page.wait_for_selector("#history:not([hidden])", timeout=90000)     # it opens by itself
+    page.wait_for_timeout(1500)
+    report = page.frame_locator("#hist-frame").locator("body").inner_text()
+    assert report.index("Road test\n") < report.index("fault codes read")
+    for words in ("Road test report", "Highest boost", "Hottest coolant", "Injector balance", "Cylinder 3 outside",
+                  "Engine ECU, fault codes read"):
+        assert words in report, report
+    assert "Road test: " in page.inner_text("#hist-list .hist-item[aria-current='true']")
+    assert press_back(page) == "road"                                   # and doesn't open again by itself
+    page.wait_for_timeout(2500)
+    assert visible_panel(page) == "road" and "Last one: " in page.inner_text("#rt-state")
+    assert page.inner_text("#rt-go") == "Start a new one"
+    page.click("#rt-report")
+    page.wait_for_timeout(800)
+    assert visible_panel(page) == "history" and not page.errors
+
+
+def test_a_hot_engine_warns_on_any_screen(page):
+    gaugevals(coolant=88)
+    gauges_driving(page)
+    wait_api(page, "/api/gauges", lambda g: g["status"] == "connected" and g["values"].get("coolant") == 88)
+    go_home(page)
+    assert not page.is_visible("#alert")
+    gaugevals(coolant=107)
+    page.wait_for_selector("#alert:not([hidden])", timeout=12000)
+    assert "Getting hot: 107 °C" in page.inner_text("#alert")
+    looks_right(page, "alert-hot")
+    page.click("#alert-hide")
+    page.wait_for_timeout(3500)                                         # past a health poll
+    assert not page.is_visible("#alert")
+    gaugevals(coolant=112)
+    page.wait_for_selector("#alert.stop:not([hidden])", timeout=12000)  # worse: it's back
+    assert "Too hot: 112 °C" in page.inner_text("#alert") and "Stop as soon as it's safe." in page.inner_text("#alert")
+    looks_right(page, "alert-too-hot")
+    page.click("#alert-text")
+    title, body = sheet(page)
+    assert title == "Too hot: 112 °C" and "coolant cap" in body and "oil pressure" in body
+    looks_right(page, "alert-sheet")
+    page.click("#sheet-close")
+    page.click("#alert-gauges")
+    page.wait_for_timeout(1500)
+    assert visible_panel(page) == "gauges" and page.is_visible("#alert")
+    looks_right(page, "alert-gauges")
+    gaugevals(coolant=88)
+    page.wait_for_selector("#alert", state="hidden", timeout=12000)
+    gaugevals()
+    for w in ({"id": "charging", "level": "warn", "value": 12.43}, {"id": "lost", "level": "warn", "value": None}):
+        page.evaluate("(w) => { stopPolling(); renderAlerts([w]); }", w)
+        looks_right(page, f"alert-{w['id']}")
+        page.evaluate("(w) => { renderAlerts([w]); document.querySelector('#alert-text').click(); }", w)
+        assert len(sheet(page)[1]) > 100
+        looks_right(page, f"alert-{w['id']}-sheet")
+        page.click("#sheet-close")
+    page.evaluate("renderAlerts([])")
+    assert not page.is_visible("#alert") and not page.errors
 
 
 def test_home_remembers_after_a_restart(page):

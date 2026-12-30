@@ -126,7 +126,9 @@
     // A Pi has a 32 GB card, not the test machine's disk.
     if (p === "/api/storage" && out && out.disk) out.disk = { free: 21.6e9, total: 31.3e9 };
     if (p === "/api/health" && out) {
-      Object.assign(out, { vehicle: copy(vehicle), brightness, night, clock_synced: true,
+      const road = (current("/api/roadtest") || [])[1];
+      Object.assign(out, { vehicle: copy(vehicle), brightness, night, clock_synced: true, warnings: [],
+                           road: road && road.running ? road.seconds : null,
                            recording: rec ? Math.floor((now() - rec.start) / 1000) : null });
     }
     return json(status, out);
