@@ -30,67 +30,44 @@ customisation settings:
 - Your wireless LAN country, and SSH switched on.
 
 Boot it and SSH in. On most home networks the Pi answers to its hostname with `.local` on the end;
-if yours doesn't, use the address your router gave it. On the Pi's own hotspot (step 4) it's
+if yours doesn't, use the address your router gave it. On the Pi's own hotspot it's
 always 10.42.0.1.
 
 ```bash
 ssh td5@td5-diagnostic.local
 ```
 
-Check you're in the `dialout` group, which owns the cable's serial port. The first user on Pi OS
-normally is.
+## 2. Install everything
+
+On the Pi, as your normal user (not root). It asks for your password when it needs it.
 
 ```bash
-id -nG | grep -w dialout || sudo usermod -aG dialout "$USER"
+sudo apt update && sudo apt install -y git && \
+git clone https://github.com/fredd589/td5-launcher.git ~/td5-launcher/repo && \
+bash ~/td5-launcher/repo/td5-setup.sh
 ```
 
-## 2. Install discovery2-diag
-
-`td5-setup.sh` updates discovery2-diag but doesn't clone it, so clone it first. It runs on the
-system Python and needs pyserial from apt (no venv).
-
-```bash
-sudo apt install -y git python3-serial
-git clone https://github.com/Leijoma/discovery2-diag.git ~/discovery2-diag
-```
-
-The launcher's helpers import discovery2-diag's internals, and the setup script and the
-**Update tools** button both move it to the latest upstream version. The test suite was last run
-against commit `3a6d946` (8 Dec 2026). Pinning a known-good version is on the open work list in
-CLAUDE.md.
-
-## 3. Get the launcher
-
-Clone this repo on the Pi, then copy the launcher out of it. The clone is also where updates come
-from later (see Updating the launcher).
-
-```bash
-mkdir -p ~/td5-launcher
-git clone https://github.com/fredd589/td5-launcher.git ~/td5-launcher/repo
-cp ~/td5-launcher/repo/launcher.py ~/td5-launcher/
-```
-
-Only `~/td5-launcher/launcher.py` is needed at run time.
-
-## 4. Run the setup script
-
-On the Pi, as your normal user (not with sudo; it asks for your password when it needs root):
+That clones this repo, then runs its setup script, which does everything else below. The clone is
+also where updates come from later (see Updating the launcher). If something fails, such as the
+Wi-Fi dropping out, run only the script again:
 
 ```bash
 bash ~/td5-launcher/repo/td5-setup.sh
 ```
 
-It's safe to run again: each step checks first. It does seven things:
+It's safe to run again: each step checks first. It copies `launcher.py` out of the clone into
+`~/td5-launcher`, unless there's one there already, then does eight things:
 
 | Step | What it does | Where |
 |---|---|---|
 | 1. Touch fix | Turns off labwc's mouse emulation for touch, so a swipe scrolls instead of selecting. | `~/.config/labwc/rc.xml` |
-| 2. Packages and openhood | Installs git, openssh-client, nodejs, npm and python3-gpiozero, then openhood into your home so the launcher can update it without sudo. openhood needs Node 20 or newer; it warns if yours is older. | `~/.local/bin/openhood` |
-| 3. discovery2-diag | Points the clone at Leijoma's repo and resets it to the latest version. Skipped with a warning if `~/discovery2-diag` isn't a git checkout. | `~/discovery2-diag` |
+| 2. Packages and openhood | Installs git, openssh-client, nodejs, npm, python3-gpiozero and python3-serial, then openhood into your home so the launcher can update it without sudo. openhood needs Node 20 or newer; it warns if yours is older. | `~/.local/bin/openhood` |
+| 3. discovery2-diag | Clones it from [Leijoma's repo](https://github.com/Leijoma/discovery2-diag), or resets the clone you have to the latest version. Skipped with a warning if `~/discovery2-diag` isn't a git checkout. Also adds you to the `dialout` group, which owns the cable's serial port. | `~/discovery2-diag` |
 | 4. Screen brightness | A udev rule that lets the `video` group set the backlight, and adds you to that group. Without a backlight the launcher hides its brightness button. | `/etc/udev/rules.d/99-td5-backlight.rules` |
 | 5. Shutdown button | A service that powers off when GPIO3 is held to ground for 2 s. Skipped if I2C is on in `/boot/firmware/config.txt`, because I2C uses GPIO3. | `td5-button.service` |
 | 6. Fallback hotspot | A NetworkManager hotspot called `Td5-Pi` with a random 12-character password, and a service that starts it if no network turns up within 60 s of boot. Sets the Wi-Fi country to GB if it's unset: run the script with `TD5_WIFI_COUNTRY=DE` (or your country's two letters) in front to pick another. | `td5-hotspot-fallback.service`, `~/td5-launcher/hotspot.txt` |
-| 7. Launcher updates | Checks the clone from step 3 can reach GitHub, or makes it if it isn't there. For a private fork it makes a read-only deploy key instead; see Updating the launcher. | `~/td5-launcher/repo` |
+| 7. Launcher updates | Checks the clone can reach GitHub, or makes it if it isn't there. For a private fork it makes a read-only deploy key instead; see Updating the launcher. | `~/td5-launcher/repo` |
+| 8. Start at login | Starts the launcher and Chromium full screen, if you have no labwc autostart yet; see Starting at login. | `~/.config/labwc/autostart` |
 
 The hotspot password is printed at the end, kept in `~/td5-launcher/hotspot.txt` (readable only by
 you), and shown on the launcher's **Network and SSH** screen. Running the script again keeps the
@@ -100,29 +77,27 @@ On a Pi 5 the end of the output also covers the clock battery: if it's the offic
 one, add `dtparam=rtc_bbat_vchg=3000000` to `/boot/firmware/config.txt`. On a Pi 5 the button only
 shuts down; wake it with the power button. On older Pis the same button wakes it.
 
-## 5. Start the launcher and the kiosk at login
+discovery2-diag isn't pinned: the setup script and the **Update tools** button both move it to the
+latest version, and the launcher's helpers use its internals. The test suite was last run against
+commit `3a6d946` (8 Dec 2026). Pinning a known-good version is on the open work list in CLAUDE.md.
 
-`td5-setup.sh` doesn't do this part. The launcher runs as your user from labwc's autostart file, and
-Chromium shows it full screen at a scale of 0.8, which makes the 800x480 screen a 1000x600 page.
-The layout is built for exactly that size.
+### Starting at login
 
-If your Pi already has `~/.config/labwc/autostart`, check it against this rather than replacing it.
-If you're starting fresh, this is a working starting point:
+The launcher runs as your user from labwc's autostart file, and Chromium shows it full screen at a
+scale of 0.8, which makes the 800x480 screen a 1000x600 page. The layout is built for exactly that
+size. Step 8 writes this to `~/.config/labwc/autostart`:
 
-```bash
-mkdir -p ~/.config/labwc
-cat > ~/.config/labwc/autostart <<'EOF'
+```
 python3 "$HOME/td5-launcher/launcher.py" &
 sh -c 'sleep 3; exec chromium --kiosk --force-device-scale-factor=0.8 --noerrdialogs --disable-infobars --no-first-run http://127.0.0.1:8000/' &
-EOF
 ```
 
-- A user autostart file is used instead of the system one in `/etc/xdg/labwc/autostart`, so the
-  desktop panel and wallpaper don't start. For a kiosk that's what you want.
-- On some images the browser is `chromium-browser`. Check with `command -v chromium chromium-browser`.
-- Keep a copy of the file somewhere, so a rebuilt Pi gets the same thing.
+- If you already have an autostart file, the script leaves it alone. If yours doesn't start the
+  launcher, add those two lines to it.
+- On images where the browser is `chromium-browser`, it uses that name.
+- To go back to the normal desktop, delete the file and reboot.
 
-## 6. Reboot and check
+## 3. Reboot and check
 
 ```bash
 sudo reboot
@@ -146,7 +121,7 @@ ssh td5@10.42.0.1
 On the hotspot the Pi has no time source, so the clock and log timestamps can be days out until it's
 next online.
 
-## 7. First run in the vehicle
+## 4. First run in the vehicle
 
 First, on Home, open **Your vehicle** and choose your model, and whether air con and a rev counter
 are fitted. Without air con, the engine ECU always reports the air con fan and clutch drives as
@@ -211,7 +186,7 @@ Switch back with `git -C ~/td5-launcher/repo switch main`. If the branch you wer
 merged and deleted, Check says so. Install won't go back to an older version, so if `main` is
 behind the launcher installed, Check says there's nothing newer until it catches up.
 
-To follow your own fork, make the clone from it in step 3, or point the clone at it later with
+To follow your own fork, use its address in step 2, or point the clone at it later with
 `git -C ~/td5-launcher/repo remote set-url origin <your fork's address>`. Push only what you've
 tested: whatever is on the branch the Pi follows is what it installs. Before pushing, splice and
 run the tests (see Develop and test in README.md).
@@ -223,7 +198,7 @@ run the tests (see Develop and test in README.md).
 TD5_REPO=git@github.com-td5-launcher:<owner>/<repo>.git bash ~/td5-launcher/repo/td5-setup.sh
 ```
 
-Step 7 then makes the Pi a key and prints it as one line starting `ssh-ed25519`. On GitHub, open
+Step 7 of the script then makes the Pi a key and prints it as one line starting `ssh-ed25519`. On GitHub, open
 your repo, then **Settings**, **Deploy keys**, **Add deploy key**. Paste the line, name it after
 the Pi, and leave **Allow write access** off. Back on the Pi, press Enter: it checks the key works
 and points the clone at the fork. A deploy key opens that one repo and nothing else, read-only.
@@ -289,7 +264,7 @@ ls -l /dev/serial/by-id/ /dev/ttyUSB*
 ```
 
 **Permission denied on the cable.** You're not in `dialout`, or you were added and haven't logged
-in again since. See step 1.
+in again since. Reboot, and if that doesn't fix it, run the setup script again.
 
 **openhood says "last session open".** The Td5 keeps a diagnostic session open until the line has
 been quiet for a few seconds, and every refused connect starts that wait again. The launcher

@@ -1,12 +1,14 @@
 #!/bin/bash
 # td5-launcher setup. Copyright (C) 2026 freddiedavis and contributors.
 # SPDX-License-Identifier: GPL-3.0-or-later. No warranty: see LICENSE.
-# Td5 Pi setup, for the launcher in ~/td5-launcher. Run as your normal user (not with sudo);
-# it asks for your password where it needs root. Safe to run again: each step checks first.
+# Td5 Pi setup: everything after flashing the card and before the reboot. Clone the repo to
+# ~/td5-launcher/repo and run this from there, as your normal user (not with sudo); it asks for your
+# password where it needs root. Safe to run again: each step checks first. launcher.py is copied to
+# ~/td5-launcher only if there isn't one, as the Update screen looks after it from then on.
 #
 #  1. Touch fix (labwc mouse emulation off), so swipes scroll.
 #  2. openhood installed for your user, so the launcher can update it without sudo.
-#  3. discovery2-diag pointed at the original repo (Leijoma) and updated.
+#  3. discovery2-diag cloned from the original repo (Leijoma), or updated, and access to the cable.
 #  4. Screen brightness writable by the video group, for the launcher's Screen button.
 #  5. Shutdown button: hold a button between GPIO3 (pin 5) and ground (pin 9) for 2 s.
 #  6. Fallback Wi-Fi hotspot "Td5-Pi" when no network turns up within a minute of boot.
@@ -14,6 +16,7 @@
 #     TD5_REPO and TD5_BRANCH change the repo and the branch the clone first follows; a clone that's
 #     there already keeps its own address. For a private fork, set TD5_REPO to
 #     git@github.com-td5-launcher:<owner>/<repo>.git and the script makes a read-only deploy key.
+#  8. The launcher and Chromium started at login, full screen, if there's no labwc autostart yet.
 #
 # TD5_WIFI_COUNTRY sets the Wi-Fi country (two letters, e.g. GB, DE, AU) if it isn't set already:
 # the hotspot needs one.
@@ -35,9 +38,18 @@ case "$MODEL" in *"Pi 5"*) PI5=yes ;; esac
 step() { printf '\n== %s\n' "$*"; }
 note() { printf '   %s\n' "$*"; }
 
-[ -f "$L/launcher.py" ] || { echo "Put launcher.py in $L first." >&2; exit 1; }
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [ ! -f "$L/launcher.py" ] && [ ! -f "$HERE/launcher.py" ]; then
+  echo "There's no launcher.py next to this script. Clone the repo and run it from there: see INSTALL.md." >&2
+  exit 1
+fi
 echo "Pi model: $MODEL"
 sudo -v
+if [ ! -f "$L/launcher.py" ]; then
+  mkdir -p "$L"
+  cp "$HERE/launcher.py" "$L/launcher.py"
+  echo "Launcher: copied to $L"
+fi
 
 step "1. Touch fix"
 RC="$HOME/.config/labwc/rc.xml"
@@ -47,9 +59,10 @@ sed -i 's/mouseEmulation="yes"/mouseEmulation="no"/' "$RC"
 note "touch devices with mouse emulation off: $(grep -c 'mouseEmulation="no"' "$RC" || true)"
 
 step "2. Packages and openhood"
-if ! sudo apt-get install -y -qq git openssh-client nodejs npm python3-gpiozero >/dev/null; then
+PACKAGES=(git openssh-client nodejs npm python3-gpiozero python3-serial)
+if ! sudo apt-get install -y -qq "${PACKAGES[@]}" >/dev/null; then
   sudo apt-get update -qq
-  sudo apt-get install -y -qq git openssh-client nodejs npm python3-gpiozero >/dev/null
+  sudo apt-get install -y -qq "${PACKAGES[@]}" >/dev/null
 fi
 NODE_MAJOR=$(node -v | sed 's/^v\([0-9]*\).*/\1/')
 if [ "$NODE_MAJOR" -lt 20 ]; then
@@ -64,17 +77,24 @@ else
 fi
 
 step "3. discovery2-diag from the original repo"
+D2_URL=https://github.com/Leijoma/discovery2-diag.git
 if [ -d "$D2/.git" ]; then
-  git -C "$D2" remote set-url origin https://github.com/Leijoma/discovery2-diag.git
+  git -C "$D2" remote set-url origin "$D2_URL"
   if git -C "$D2" fetch -q origin && git -C "$D2" remote set-head origin --auto >/dev/null \
      && git -C "$D2" reset -q --hard origin/HEAD; then
     note "now at $(git -C "$D2" log -1 --format='%h, %cd' --date=format:'%d %b %Y')"
   else
     note "WARNING: couldn't update discovery2-diag. Check the Pi is online, then run this again."
   fi
-else
+elif [ -e "$D2" ]; then
   note "WARNING: $D2 isn't a git checkout, skipped"
+elif GIT_TERMINAL_PROMPT=0 git clone -q "$D2_URL" "$D2"; then
+  note "cloned, at $(git -C "$D2" log -1 --format='%h, %cd' --date=format:'%d %b %Y')"
+else
+  note "WARNING: couldn't clone discovery2-diag. Check the Pi is online, then run this again."
 fi
+# The cable's serial port belongs to dialout.
+id -nG "$ME" | grep -qw dialout || { sudo usermod -aG dialout "$ME"; note "added $ME to the dialout group, for the cable"; }
 
 step "4. Screen brightness"
 sudo tee /etc/udev/rules.d/99-td5-backlight.rules >/dev/null <<'EOF'
@@ -261,6 +281,24 @@ if [ "$REACHED" = yes ]; then
   note "updates: $UPDATES"
 else
   note "SKIPPED: no access to the repo yet. Run this script again once it can be reached."
+fi
+
+step "8. Start at login"
+AUTOSTART="$HOME/.config/labwc/autostart"
+if grep -qs 'launcher\.py' "$AUTOSTART"; then
+  note "already starts the launcher, left as it is: $AUTOSTART"
+elif [ -s "$AUTOSTART" ]; then
+  note "WARNING: $AUTOSTART is there but doesn't start the launcher. It's left as it is:"
+  note "add the two lines in INSTALL.md, Starting at login."
+else
+  BROWSER=chromium
+  command -v chromium >/dev/null || ! command -v chromium-browser >/dev/null || BROWSER=chromium-browser
+  cat > "$AUTOSTART" <<EOF
+python3 "\$HOME/td5-launcher/launcher.py" &
+sh -c 'sleep 3; exec $BROWSER --kiosk --force-device-scale-factor=0.8 --noerrdialogs --disable-infobars --no-first-run http://127.0.0.1:8000/' &
+EOF
+  note "the launcher opens full screen at login. To undo it, delete $AUTOSTART"
+  command -v "$BROWSER" >/dev/null || note "WARNING: Chromium isn't installed. Run: sudo apt install chromium"
 fi
 
 step "Done"
