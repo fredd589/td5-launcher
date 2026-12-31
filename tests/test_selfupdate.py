@@ -204,6 +204,21 @@ def test_following_a_branch_that_was_deleted(launcher, gh):
     assert not ok and "GitHub has no branch feature" in log and "switch main" in log
 
 
+def test_a_release_tag_named_like_the_branch(launcher, gh):
+    """A tag called main (a GitHub release can make one) once had the check look for heads/main."""
+    a, b, c = three_versions(gh)
+    gh.git("tag", "main", a)
+    gh.git("push", "-q", "origin", "refs/tags/main")
+    for _ in range(2):                              # the first check is what brings the tag in
+        ok, log, su = run(launcher, "check")
+        assert ok, log
+        assert su.result["branch"] == "main" and su.result["target"] == c
+        assert su.state()["branch"] == "main"
+    assert gh.git("tag", cwd=gh.app / "repo") == "main"
+    ok, log, _ = run(launcher, "install")
+    assert ok and gh.installed() == V3, log
+
+
 def test_github_out_of_reach(launcher, gh):
     three_versions(gh)
     gh.git("remote", "set-url", "origin", str(gh.root / "nowhere.git"), cwd=gh.app / "repo")
