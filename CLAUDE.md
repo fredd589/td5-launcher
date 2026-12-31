@@ -84,7 +84,7 @@ and protocol specifics, not shell basics. It was built on, and tested against, t
   has changed. Setting `innerHTML` on every poll loses a tap that's down at that moment. The faults
   in every list are buttons too.
 - **What's kept over a restart:** nothing is saved twice. `/api/history` works out `last` (the last
-  engine and ABS job, pump run and output tests) and `seen` (each fault's reports, by the same names
+  engine and ABS job, pump run, output tests and road test) and `seen` (each fault's reports, by the same names
   as What's changed) from the saved reports. The brake test and the bleeds have no report, so
   `History.remember` notes their last result in `history/last.json`. The page's `orLast` and `orDated`
   fill in a screen or lamp that hasn't run since the launcher started, with `from`: it must always
@@ -95,6 +95,22 @@ and protocol specifics, not shell basics. It was built on, and tested against, t
 - **Night mode:** `~/td5-launcher/screen.json`, POST `/api/night`. The launcher puts
   `data-theme="night"` in the page as it serves it (`night_page`), and in a report asked for with
   `night=1`. A PDF is made without it.
+- **Driving warnings and the road test** only use the values openhood is already reading, as `GaugeFeed`
+  gets them. Neither asks the engine ECU for anything more, or sends it anything.
+  - `Warnings` (`WARN`, `driving_warnings()`, in `/api/health` and `/api/gauges`): coolant at 105 °C
+    (openhood's own warning point) and 110 °C for 3 s, clearing under 102; under 13.0 V for 15 s with the
+    engine running, only once it's been running for a minute, as the glow plugs pull the voltage down
+    after a start; and a connection lost for 8 s with the engine running. Each needs more than one
+    reading, so a glitch from the cable can't set it off. The words are the page's `ALERTS`. Hide lasts
+    until that warning clears or gets worse. Don't suggest it replaces the dash: there's no oil pressure.
+  - `RoadTest` (`ROAD`, `/api/roadtest`, `/start`, `/stop`): one `road_test` job in History, written again
+    in its place every 15 s (`History.update_job`), as the Pi's power often goes with the ignition.
+    `ended` is None in those, so a report left like that says it had no Stop. A peak is the highest two
+    readings in a row both reached. The injector balance only counts at 80 °C or more, 500 to 1000 rpm
+    and standing still, after 5 s of that. Stop starts the Fault codes screen's own read
+    (`ENGINE_FAULTS`), and its job lands in the same report. A drop that never came back is the key being
+    turned off, so it isn't counted. While one runs, `cable_free_for_check` refuses the other jobs.
+  - `GaugeFeed` calls both with its own lock held, so neither may call `GAUGES` with theirs held.
 - **Lost connections:** `Dropouts` (`DROPOUTS`) follows the one connection that's up and logs each time
   it's lost to `dropouts.log`. The callers only say `connected`, `lost` or `ended` (the launcher
   closing it itself, which isn't a drop); a thread then compares the Pi with how it was at the
@@ -279,6 +295,8 @@ Leijoma/discovery2-diag#6. Read with their own read-only script and a scope, not
   - `pedal`: the `21 1E` answer for the brake test.
   - `gaugemode`: `live`, `failed`, `refused`, `drop` (loses the car after 4 s, once, and finds it
     again) or `die` (loses it, then exits), for the fake openhood. Read when it starts.
+  - `gaugevals`: JSON the fake openhood reads again for every reading, to use instead of its own values:
+    `{"coolant": 112}` for the hot coolant warning, `{"rpm": 760, "speed": 0}` for a warm idle.
   - `throttled`: the fake `vcgencmd get_throttled` answer, `throttled=0x50005` for a power dip.
   - `ecumode`: `nnn`, `msb` or `dead`.
   - `ecunames`: the tune names to return.
@@ -293,7 +311,7 @@ Leijoma/discovery2-diag#6. Read with their own read-only script and a scope, not
   demo still works (`tests/test_demo.py`).
 - **Tests:** `pip install -r requirements-dev.txt`, run `tools/run-dev.sh` once (it clones
   discovery2-diag into `test/devhome`; or set `TD5_D2_DIR`), stop it, then `python3 -m pytest`.
-  About 7 minutes.
+  About 10 minutes.
   - `tests/test_guards.py`: every helper is started through the launcher against a fake port that
     records each write (`serial-td5` for the engine helpers, `serial-wabco` for the ABS ones). Once it
     has connected, `tests/harness/sitecustomize.py` plays a discovery2-diag gone bad and tries every
@@ -328,12 +346,14 @@ Leijoma/discovery2-diag#6. Read with their own read-only script and a scope, not
   - `test_dropouts.py`: each cause of a lost connection staged at the Pi's end, what isn't a drop
     (Stop, never connected, the launcher restarting), the Pi losing power, and the fake openhood
     dropping, exiting, being stopped and being killed. Needs port 4848 free.
+  - `test_road.py`: when each driving warning comes on, stays off and clears, and the road test: its
+    numbers, glitches, gaps, power cuts, a refused fault read, and the report's words.
   - `test_recording.py`: the drive log and diagnostic data files, the lines from before Record,
     reconnects and openhood restarts, the 200 MB limit, Mark, and no recording until it's connected.
   - `test_screens.py`: Playwright at 1000x600 over every screen, Fault codes, Update, History (with
     the keypad, a PDF and a USB copy), Storage, Lost connections, and Record with diagnostic data and Mark included, with screenshots in `test/screens/`.
     Also that no text is under 15 px or too faint by day or at night, that night mode, a fault's
-    details, More and Home's results over a restart work, that Back goes to the screen you came from (Pump run from Home goes back Home, from ABS
+    details, More, Home's results over a restart, a road test and the warnings work, that Back goes to the screen you came from (Pump run from Home goes back Home, from ABS
     check back to ABS check), Back, Back walks back out, and a slow tap isn't lost to a poll. Needs ports 8000 and 4848 free.
     Skipped without Playwright. The launcher's PDFs use Playwright's Chromium (`TD5_CHROMIUM_BIN`).
     With `TD5_CHROMIUM` pointing at a full Chromium, the browser's own `favicon.ico` 404 fails the

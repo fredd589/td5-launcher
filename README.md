@@ -38,7 +38,7 @@ If you try it on a vehicle and something works, or doesn't, please say so in an 
 
 ## What it does
 
-Home has Quick check, Fault codes and History first, then a column for each unit: **Engine ECU**
+Home has Quick check, Road test, Fault codes and History first, then a column for each unit: **Engine ECU**
 and **ABS**.
 
 - **Your vehicle:** the model (Defender Td5 or Discovery 2 Td5), whether air con and a rev counter
@@ -46,6 +46,14 @@ and **ABS**.
   con fan and clutch drives as faults; choose **Not fitted** and those don't count. With no rev counter, Output tests leaves out the rev counter sweep.
 - **Quick check:** both units' fault codes, the battery (charged, or charging with the engine
   running) and the coolant, read in one go and shown on one page. Read-only.
+- **Road test:** press Start, drive, press Stop. You get a one page report: the highest engine speed, road
+  speed, boost and temperatures, the charging voltage, the injector balance at a warm idle, any lost
+  connections, and the engine's fault codes with what's new. It's saved every 15 seconds, so a power
+  cut only loses the end. Let a passenger work the screen.
+- **Driving warnings:** while the gauges or a road test are connected, a banner on any screen warns of hot
+  coolant (105 °C, then 110 °C), an alternator that isn't charging, or a lost connection. Tap it for
+  what to do. The engine ECU has no oil pressure reading, so it can't warn about that: watch the red
+  oil lamp on the dash.
 - **Fault codes:** reads the engine ECU's and the ABS unit's faults side by side, current and
   stored, and clears either one after a confirm. A clear reads the codes before and after, so you
   see what went and what came straight back. **Read both** reads the engine, then the ABS. Every
@@ -59,7 +67,7 @@ and **ABS**.
   restart. PDFs are always black on white.
 - **History:** every engine and ABS read and clear is saved by itself, as a report with the date,
   the reg and the ECU's names, and so are the output tests, injector clicks and the ABS pump run.
-  Jobs within 15 minutes of each other share a report. Add the
+  Jobs within 15 minutes of each other share a report, and a road test starts its own. Add the
   mileage, **Save PDF** (made by the Pi's own Chromium), or **Copy to USB** stick. **Storage**
   shows what the history, recorded drives and tool logs take up, and deletes them after a
   confirm.
@@ -96,6 +104,8 @@ and **ABS**.
 | ![What a fault means](docs/screens/fault-details.png) | ![Home at night](docs/screens/home-night.png) |
 | **Output tests** | **ABS bleed** |
 | ![Output tests](docs/screens/outputs-ran.png) | ![ABS bleed](docs/screens/bleed-done.png) |
+| **Road test** | **A driving warning** |
+| ![Road test](docs/screens/road-report.png) | ![Too hot](docs/screens/warning.png) |
 | **History** | **Your vehicle** |
 | ![History](docs/screens/history.png) | ![Your vehicle](docs/screens/vehicle.png) |
 | **Record** | **Mark** |
@@ -213,7 +223,7 @@ python3 -m pytest
 ```
 
 Run `tools/run-dev.sh` once first so discovery2-diag is in `test/devhome`, or point `TD5_D2_DIR` at
-a checkout. The suite takes about 7 minutes.
+a checkout. The suite takes about 10 minutes.
 
 - **Guard tests** (`tests/test_guards.py`) start each helper through the launcher against a fake
   serial port that records every write, then try every forbidden request by every route to the

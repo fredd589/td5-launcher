@@ -263,6 +263,7 @@ def health():
             "net": network_state(), "clock_synced": clock_synced(),
             "brightness": brightness_pct(), "user": USER, "run": RUN_ID,
             "recording": int(time.monotonic() - rec["started"]) if rec else None,
+            "road": ROAD.seconds(), "warnings": driving_warnings(),
             "vehicle": HISTORY.vehicle(), "night": night_mode()}
 
 
@@ -367,6 +368,10 @@ class Manager:
     def stop(self):
         with self.lock:
             self._stop_locked()
+
+    def running(self, tool):
+        with self.lock:
+            return self.tool == tool and self.proc is not None and self.proc.poll() is None
 
     def waiting(self):
         """(seconds left, note) while openhood waits for a quiet line, else None."""
@@ -819,6 +824,7 @@ class SelfUpdate:
 
     def _restart(self):
         time.sleep(1.5)          # long enough for the page to see it's restarting
+        ROAD.closing("The launcher was updated, so the test ended.")
         MGR.stop()
         sys.stdout.flush()
         sys.stderr.flush()
@@ -928,10 +934,13 @@ def cable_job():
 
 
 def cable_free_for_check():
-    """The checks take the cable from openhood. Don't do that while a drive is being recorded:
-    the recording would end without the person meaning it to."""
+    """The checks take the cable from openhood. Don't do that while a drive is being recorded or a
+    road test is running: it would end without the person meaning it to."""
     if GAUGES.rec:
         raise LaunchError("A drive is being recorded. Stop the recording on the Gauges screen first: "
+                          "this needs the cable to itself.")
+    if ROAD.run:
+        raise LaunchError("A road test is running. Stop it on the Road test screen first: "
                           "this needs the cable to itself.")
     ABS_TOOLS.yield_cable()   # ends a live ABS view; refuses during a clear or pump run
     for bench in BENCHES.values():
@@ -1994,11 +2003,12 @@ class Dropouts:
         self._unmark()
 
     def lost(self, proc, exited=False, said="", **facts):
-        """The unit on this connection stopped answering, or the program reading it ended."""
+        """The unit on this connection stopped answering, or the program reading it ended. True if
+        that's news, as openhood says it again and again while it tries to reconnect."""
         with self.lock:
             link = self.link
             if not link or link["proc"] is not proc:
-                return
+                return False
             self.link = None
             now = time.monotonic()
             entry = {"id": f"{int(time.time() * 1000)}", "at": time.time(), "mono": now,
@@ -2008,6 +2018,7 @@ class Dropouts:
             # Only openhood keeps trying. The other jobs end here, so a later one isn't this one back.
             self.open = entry if link["via"] == "openhood" else None
         threading.Thread(target=self._look, args=(link, entry), daemon=True).start()
+        return True
 
     def _look(self, link, entry):
         try:
@@ -2097,6 +2108,12 @@ class Dropouts:
             return None
         return {"cause": dropout_cause(e), "title": dropout_words(e)[0]}
 
+    def away(self):
+        """(rpm when it was lost, seconds since) while openhood hasn't got the engine ECU back, else None."""
+        with self.lock:
+            e = self.open
+        return (e.get("rpm") or 0, time.monotonic() - e["mono"]) if e else None
+
     def listing(self):
         """Every entry, newest first, with its cause in words."""
         with self.lock:
@@ -2174,6 +2191,277 @@ def diagnostic_header(csv_name):
     return "".join(f"# {x}\n" for x in lines)
 
 
+# --- Driving warnings and the road test -----------------------------------------------------
+# Both only look at the values openhood is already reading for the gauges. Nothing extra is asked of
+# the engine ECU for them, and nothing is sent to it. The engine ECU has no oil pressure reading, so
+# there can't be a warning for that.
+RUNNING_RPM = 500          # the engine is running, not cranking
+HOT, TOO_HOT, COOLED = 105, 110, 102      # °C. 105 is openhood's own warning point for the Td5
+HOT_HOLD = 3               # s at that temperature, so a glitch doesn't set it off
+CHARGE_LOW, CHARGE_OK = 13.0, 13.2        # V with the engine running
+CHARGE_SETTLE = 60         # s after a start: the glow plugs and the battery pull the voltage down
+CHARGE_HOLD = 15           # s that low, so a big load switching on doesn't set it off
+LOST_AFTER, LOST_FOR = 8, 120             # s. openhood is often back in under 8
+
+
+class Warnings:
+    """What the driver should know now: hot coolant, or an alternator that isn't charging."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.reset()
+
+    def reset(self):
+        with self.lock:
+            self.on, self.value = {}, {}      # {"coolant": "warn" or "stop", "charging": "warn"}
+            self.since = {}                   # when each thing being timed began
+            self.fed = float("-inf")
+
+    def _held(self, name, true, now):
+        """Seconds that something has been true, or None if it isn't."""
+        if not true:
+            self.since.pop(name, None)
+            return None
+        return now - self.since.setdefault(name, now)
+
+    def values(self, new, now):
+        """The values that have just come in. Only the new ones: an old one isn't a second reading."""
+        with self.lock:
+            self.fed = now
+            if "coolant" in new:
+                c = self.value["coolant"] = new["coolant"]
+                warn, stop = self._held("hot", c >= HOT, now), self._held("too hot", c >= TOO_HOT, now)
+                if stop is not None and stop >= HOT_HOLD:
+                    self.on["coolant"] = "stop"
+                elif warn is not None and warn >= HOT_HOLD:
+                    self.on.setdefault("coolant", "warn")
+                elif c < COOLED:
+                    self.on.pop("coolant", None)
+            if "rpm" in new:
+                self._held("running", new["rpm"] > RUNNING_RPM, now)
+                if "running" not in self.since:
+                    self.since.pop("low", None)
+                    self.on.pop("charging", None)
+            if "battery" in new:
+                v = self.value["charging"] = new["battery"]
+                settled = "running" in self.since and now - self.since["running"] >= CHARGE_SETTLE
+                low = self._held("low", settled and v < CHARGE_LOW, now)
+                if low is not None and low >= CHARGE_HOLD:
+                    self.on["charging"] = "warn"
+                elif v >= CHARGE_OK:
+                    self.on.pop("charging", None)
+
+    def current(self, now, away=None):
+        """Worst first. away: DROPOUTS.away(). With the engine running when the connection went, the
+        last warning stays up for a while, and there's one to say nothing is being watched."""
+        rpm, gone = away or (0, 0)
+        with self.lock:
+            fresh = now - self.fed < (LOST_FOR if rpm else 10)
+            out = [{"id": k, "level": level, "value": self.value[k]} for k, level in self.on.items()] if fresh else []
+        if rpm and LOST_AFTER <= gone < LOST_FOR:
+            out.append({"id": "lost", "level": "warn", "value": None})
+        return sorted(out, key=lambda w: w["level"] != "stop")
+
+
+WARN = Warnings()
+
+
+def driving_warnings():
+    if MGR.tool != "openhood":
+        return []
+    return WARN.current(time.monotonic(), DROPOUTS.away())
+
+
+PEAKS = ("rpm", "speed", "boost", "coolant", "fuelTemp", "airTemp")
+WARM = 80                  # °C: warm enough for the injector balance to mean something
+IDLE_RPM = (500, 1000)
+IDLE_SETTLE = 5            # s of idling before it counts
+IDLE_WANTED = 30           # s of warm idling the screen asks for
+IDLE_ENOUGH = 10           # s that's enough to report
+ROAD_KEEP = 15             # s between saves, so a power cut loses little
+ROAD_SHORT = 10            # s: under this there's nothing worth saving
+
+
+def steady_mean(xs):
+    """The average without the highest and lowest tenth, so a glitch or a blip doesn't move it."""
+    xs = sorted(xs)
+    cut = len(xs) // 10
+    xs = xs[cut:len(xs) - cut]
+    return round(sum(xs) / len(xs), 1)
+
+
+class RoadTest:
+    """Start, drive, Stop, and one page in History: the peaks, the charging voltage, the injector
+    balance at a warm idle, and the engine's fault codes, read after Stop with the same read-only
+    job as the Fault codes screen. It's saved as it goes, as the Pi's power often goes off with
+    the ignition."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.saving = threading.Lock()     # one save at a time; never taken with self.lock held
+        self.run = None                    # the test going on
+        self.last = None                   # how the last one ended
+
+    def start(self):
+        if self.run:
+            raise LaunchError("A road test is already running.")
+        MGR.start("openhood")
+        run = {"at": time.time(), "first": None, "last": None, "km": 0.0, "speed": 0, "peaks": {}, "prev": {},
+               "running": None, "volts": [0, 0.0], "low": None, "high": None, "coolant": None, "rpm": None,
+               "idle_from": None, "idle": 0.0, "balance": {n: collections.deque(maxlen=3000) for n in range(1, 6)},
+               "away": False, "drops": 0, "saved": None, "kept": time.monotonic()}
+        with self.lock:
+            if self.run:
+                raise LaunchError("A road test is already running.")
+            self.run, self.last = run, None
+        threading.Thread(target=self._keep, args=(run,), daemon=True).start()
+
+    def seconds(self):
+        """How long it's been going, or None: for the header lamp."""
+        with self.lock:
+            return self._length(self.run) if self.run else None
+
+    @staticmethod
+    def _length(r):
+        return 0 if r["first"] is None else int(r["last"] - r["first"])
+
+    def lost(self):
+        with self.lock:
+            if self.run:
+                self.run["away"] = True
+
+    def values(self, new, now):
+        """The values that have just come in, from the gauges' listener."""
+        with self.lock:
+            r = self.run
+            if not r or not new:
+                return
+            dt = 0 if r["last"] is None else min(now - r["last"], 2)     # not across a lost connection
+            r["first"], r["last"] = now if r["first"] is None else r["first"], now
+            if r["away"]:                  # it came back, so it was a drop, not the end of the drive
+                r["away"], r["drops"] = False, r["drops"] + 1
+            for k in ("speed", "coolant", "rpm"):
+                r[k] = new.get(k, r[k])
+            r["km"] += r["speed"] * dt / 3600
+            for k in PEAKS:
+                if k in new:
+                    self._peak(r, k, new[k])
+            if (r["rpm"] or 0) <= RUNNING_RPM:
+                r["running"] = None
+            elif r["running"] is None:
+                r["running"] = now
+            if "battery" in new and r["running"] is not None and now - r["running"] >= CHARGE_SETTLE:
+                self._volts(r, new["battery"])
+            self._idle(r, new, now, dt)
+
+    @staticmethod
+    def _peak(r, k, v):
+        """The highest that two readings in a row both reached, so a glitch from the cable isn't one."""
+        prev, r["prev"][k] = r["prev"].get(k), v
+        if prev is not None and min(prev, v) > r["peaks"].get(k, float("-inf")):
+            r["peaks"][k] = min(prev, v)
+
+    @staticmethod
+    def _volts(r, v):
+        r["volts"][0] += 1
+        r["volts"][1] += v
+        prev, r["prev"]["battery"] = r["prev"].get("battery"), v
+        if prev is not None:
+            low, high = max(prev, v), min(prev, v)
+            r["low"] = low if r["low"] is None else min(r["low"], low)
+            r["high"] = high if r["high"] is None else max(r["high"], high)
+
+    @staticmethod
+    def _idle(r, new, now, dt):
+        """The injector balance only means something warm, idling and standing still."""
+        if not ((r["coolant"] or 0) >= WARM and IDLE_RPM[0] < (r["rpm"] or 0) < IDLE_RPM[1] and r["speed"] < 2):
+            r["idle_from"] = None
+            return
+        r["idle_from"] = now if r["idle_from"] is None else r["idle_from"]
+        if now - r["idle_from"] < IDLE_SETTLE:
+            return
+        r["idle"] += dt
+        for n, seen in r["balance"].items():
+            if f"balance{n}" in new:
+                seen.append(new[f"balance{n}"])
+
+    def _result(self, r, ended=None):
+        """The numbers for the report. ended is None in a save made on the way: if that's the last
+        one, the power went off before Stop."""
+        n, total = r["volts"]
+        steady = r["idle"] >= IDLE_ENOUGH and all(r["balance"].values())
+        return {"seconds": self._length(r), "miles": round(r["km"] * 0.621371, 1), "peaks": dict(r["peaks"]),
+                "charging": {"mean": round(total / n, 1), "low": round(r["low"], 1), "high": round(r["high"], 1)}
+                if n > 1 else None,
+                "balance": [steady_mean(r["balance"][c]) for c in range(1, 6)] if steady else None,
+                "idle": int(r["idle"]), "drops": r["drops"], "ended": ended}
+
+    def _save(self, run, ended=None):
+        with self.saving:
+            with self.lock:
+                if ended is None and self.run is not run:
+                    return                 # it ended while this save was waiting
+                result = self._result(run, ended)
+            if result["seconds"] < ROAD_SHORT:
+                return
+            if not (run["saved"] and HISTORY.update_job(run["saved"], result)):
+                run["saved"] = HISTORY.add_job("road_test", result, at=run["at"])
+
+    def _keep(self, run):
+        """Saves it as it goes, and ends it if openhood does."""
+        gone = None
+        while self.run is run:
+            now = time.monotonic()
+            if MGR.running("openhood"):
+                gone = None
+            elif gone is None:
+                gone = now
+            elif now - gone > 5:
+                return self._finish(run, "openhood stopped, so the test ended.")
+            if now - run["kept"] >= ROAD_KEEP:
+                run["kept"] = now
+                self._save(run)
+            time.sleep(0.5)
+
+    def _finish(self, run, ended):
+        with self.lock:
+            if self.run is not run or run is None:
+                return False
+            self.run = None
+        self._save(run, ended)
+        with self.lock:
+            self.last = {"saved": run["saved"], "result": self._result(run, ended), "faults": None}
+        return True
+
+    def stop(self):
+        """Stop, then read the engine's fault codes, which go in the same report."""
+        if not self._finish(self.run, "Stopped."):
+            raise LaunchError("There's no road test running.")
+        last = self.last
+        if last["saved"]:
+            try:
+                ENGINE_FAULTS.start("read")
+                last["faults"] = "reading"
+            except LaunchError as e:
+                last["faults"] = str(e)
+
+    def closing(self, why):
+        """The launcher or the Pi is stopping: keep what there is."""
+        self._finish(self.run, why)
+
+    def state(self):
+        g = GAUGES.state() if self.run else None      # never with self.lock held: the listener takes both
+        with self.lock:
+            r = self.run
+            return {"running": r is not None, "gauges": g, "seconds": self._length(r) if r else None,
+                    "so_far": self._result(r) if r else None,
+                    "now": {k: r[k] for k in ("coolant", "rpm", "speed")} if r else None,
+                    "wanted": {"warm": WARM, "idle": IDLE_WANTED}, "last": self.last}
+
+
+ROAD = RoadTest()
+
+
 class GaugeFeed:
     """Follows openhood's live view stream (server-sent events on its watch port) and keeps the
     latest engine values for the gauges screen. It only listens: openhood does the reading with
@@ -2194,6 +2482,7 @@ class GaugeFeed:
         self._clear()
 
     def _clear(self):
+        WARN.reset()
         self.values, self.unavailable = {}, []
         self.status, self.error, self.faults, self.updated = "idle", None, None, None
 
@@ -2227,7 +2516,8 @@ class GaugeFeed:
                     "status": self.status, "error": self.error, "values": dict(self.values),
                     "unavailable": list(self.unavailable), "faults": self.faults, "age": age,
                     "dropped": self.dropped, "recording": rec, "last_recording": self.last_rec,
-                    "log_dir": str(LOG_DIR), "note": note, "mark_names": MARKS, "drop": DROPOUTS.current()}
+                    "log_dir": str(LOG_DIR), "note": note, "mark_names": MARKS, "drop": DROPOUTS.current(),
+                    "warnings": driving_warnings()}
 
     # --- recording ---
     def start_recording(self, diagnostic=False):
@@ -2441,8 +2731,9 @@ class GaugeFeed:
 
     def _lost_locked(self, proc, exited=False):
         v = self.values
-        DROPOUTS.lost(proc, exited=exited, rpm=v.get("rpm"), speed=v.get("speed"), battery=v.get("battery"),
-                      drive=self.rec["path"].name if self.rec else None)
+        if DROPOUTS.lost(proc, exited=exited, rpm=v.get("rpm"), speed=v.get("speed"), battery=v.get("battery"),
+                         drive=self.rec["path"].name if self.rec else None):
+            ROAD.lost()
 
     def _clean(self, d):
         out = {}
@@ -2530,8 +2821,11 @@ class GaugeFeed:
                 self.faults = None if st.get("faults") is None else len(st["faults"])
                 self.updated = time.monotonic() if self.values else None
             elif kind == "values":
-                self.values.update(self._clean(e.get("values")))
-                self.status, self.updated = "connected", time.monotonic()
+                new, now = self._clean(e.get("values")), time.monotonic()
+                self.values.update(new)
+                self.status, self.updated = "connected", now
+                WARN.values(new, now)
+                ROAD.values(new, now)
                 if self.rec:
                     self._write_row_locked()
             elif kind == "traffic":
@@ -3660,7 +3954,8 @@ REPORT_GAP = 15 * 60
 REPORT_ID = re.compile(r"^\d{8}-\d{6}(?:-\d{1,3})?$")
 KEEP_JOB = {"engine_read": lambda r: "faults" in r, "engine_clear": lambda r: "before" in r,
             "abs_read": lambda r: bool(r.get("answered")), "abs_clear": lambda r: "before" in r,
-            "test_engine": lambda r: test_sent(r), "test_abs": lambda r: test_sent(r)}
+            "test_engine": lambda r: test_sent(r), "test_abs": lambda r: test_sent(r),
+            "road_test": lambda r: bool(r.get("seconds"))}
 # Tests are saved next to the fault jobs, but they aren't fault reads: they're left out of the fault
 # counts and of what's changed. Their names start with test_, so `_earlier` never picks them up.
 TEST_JOBS = {"test_engine": "Engine ECU, output tests", "test_abs": "ABS, pump run"}
@@ -3712,7 +4007,10 @@ def clean_mileage(value):
 def write_json(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".part")
-    tmp.write_text(json.dumps(obj, indent=1))
+    with open(tmp, "w") as f:
+        f.write(json.dumps(obj, indent=1))
+        f.flush()
+        os.fsync(f.fileno())         # the Pi's power often goes off with the ignition
     tmp.replace(path)
 
 
@@ -3851,7 +4149,7 @@ def last_results(jobs):
     """The last job of each kind, so a restart doesn't make Home and the fault screens forget:
     engine and abs (as their screens would have shown them), the pump run, and the output tests in
     the last report that has any."""
-    last = {"engine": None, "abs": None, "pump": None, "outputs": None}
+    last = {"engine": None, "abs": None, "pump": None, "outputs": None, "road": None}
     tests = {}
     for rid, j in jobs:
         kind = j["kind"]
@@ -3864,6 +4162,8 @@ def last_results(jobs):
             said = list(tests.values())
             last["outputs"] = {**out, "worked": said.count(True), "failed": said.count(False),
                                "unknown": said.count(None)}
+        elif kind == "road_test":
+            last["road"] = {**out, **{k: (j.get("result") or {}).get(k) for k in ("seconds", "miles")}}
         elif kind == "test_abs":
             last["pump"] = {**out, "result": {**(j.get("result") or {}), "worked": j.get("worked")}}
         else:
@@ -3907,13 +4207,15 @@ def report_summary(rep):
     out = {k: rep.get(k) for k in ("id", "started", "updated", "reg", "mileage")}
     out["clock_ok"] = all(j.get("clock_ok") for j in rep.get("jobs", []))
     out["jobs"] = [j["kind"] for j in rep.get("jobs", [])]
-    out["engine"] = out["abs"] = out["tests"] = None
+    out["engine"] = out["abs"] = out["tests"] = out["road"] = None
     out["noted"] = rep.get("noted")
     tests = {}        # each test once: what was last said about it
     for job in rep.get("jobs", []):
         if job["kind"] in TEST_JOBS:
             cmd = (job["kind"], (job.get("result") or {}).get("cmd"))
             tests[cmd] = tests.get(cmd) if job.get("worked") is None else job["worked"]
+        elif job["kind"] == "road_test":
+            out["road"] = {k: (job.get("result") or {}).get(k) for k in ("seconds", "miles")}
         elif job["kind"].startswith("engine"):
             b = engine_after(job)
             if b:
@@ -3962,6 +4264,10 @@ REPORT_CSS = """
   .tests td { padding:2px 12px 2px 0; vertical-align:top; }
   .tests tr { break-inside:avoid; }
   .tests .bad { color:#a3231a; font-weight:700; }
+  .road th { white-space:nowrap; font-size:1em; vertical-align:top; padding:3px 14px 3px 0; }
+  .road td { padding:3px 14px 3px 0; font-variant-numeric:tabular-nums; }
+  .road td:nth-child(2) { font-weight:700; white-space:nowrap; }
+  .road .fine { font-weight:400; }
   .foot { margin-top:18px; border-top:1px solid #b5beb4; padding-top:5px; color:#56615a; font-size:.85em; }
   /* Night mode, on the screen only: a PDF is always black on white. */
   @media screen {
@@ -4069,8 +4375,65 @@ def _jobs_html(rep):
     return out
 
 
+def _length_words(seconds):
+    m = round((seconds or 0) / 60)
+    return f"{seconds or 0} seconds" if (seconds or 0) < 90 else f"{m} minutes" if m < 90 else f"{m // 60} h {m % 60} min"
+
+
+def _road_html(job):
+    """The road test's page: what it reached, and what to make of it."""
+    r = job.get("result") or {}
+    peaks, volts, bal = r.get("peaks") or {}, r.get("charging"), r.get("balance")
+    miles = r.get("miles") or 0
+    rows = []
+
+    def row(name, value, verdict="", bad=False):
+        rows.append(f"<tr><th>{name}</th><td>{value}</td>"
+                    f"<td{' class=bad' if bad else ''}>{verdict}</td></tr>")
+    if "rpm" in peaks:
+        row("Top engine speed", f"{peaks['rpm']:,.0f} rpm")
+    if "speed" in peaks:
+        row("Top road speed", f"{peaks['speed'] * 0.621371:.0f} mph")
+    if "boost" in peaks:
+        over = peaks["boost"] >= 1.42          # openhood's warning point for the Td5
+        row("Highest boost", f"{peaks['boost']:.2f} bar", "High for a Td5" if over else "", over)
+    hot = peaks.get("coolant")
+    if hot is not None:
+        row("Hottest coolant", f"{hot:.0f} °C", "Too hot. Check the level, the fan and for leaks" if hot >= TOO_HOT
+            else "Hotter than normal. Check the level and the fan" if hot >= HOT
+            else "Normal" if hot >= WARM else "It never warmed up", hot >= HOT)
+    if "fuelTemp" in peaks:
+        row("Hottest fuel", f"{peaks['fuelTemp']:.0f} °C")
+    if "airTemp" in peaks:
+        row("Hottest intake air", f"{peaks['airTemp']:.0f} °C")
+    if volts:
+        bad = not CHARGE_OK <= volts["mean"] <= 14.8
+        row("Charging", f"{volts['mean']:.1f} V, from {volts['low']:.1f} to {volts['high']:.1f}",
+            "Good" if not bad else "Low. Check the alternator, its belt and its wiring" if volts["mean"] < CHARGE_OK
+            else "Too high. The alternator's regulator is the usual cause", bad)
+    else:
+        row("Charging", "Not measured", f"It needs {CHARGE_SETTLE // 60} minute or more with the engine running")
+    if bal:
+        out = [n for n, b in enumerate(bal, 1) if abs(b) > 4]
+        row("Injector balance", ", ".join(f"{b:+.1f}" for b in bal) + '<br><span class="fine">Cylinders 1 to 5, warm and idling</span>',
+            f"Cylinder{'s' if len(out) > 1 else ''} {', '.join(map(str, out))} outside 4 either way. Check the injector "
+            "and its wiring" if out else "All within 4 either way", bool(out))
+    else:
+        row("Injector balance", "Not measured", f"It needs {IDLE_ENOUGH} seconds or more standing still, idling, at {WARM} °C")
+    drops = r.get("drops") or 0
+    if drops:
+        row("Lost connections", str(drops), "Why is under History, Storage, Lost connections", True)
+    ended = {None: "No Stop: it's still going, or the power went off first.", "Stopped.": ""}
+    why = ended.get(r.get("ended"), html.escape(str(r.get("ended"))))
+    lead = f"{_length_words(r.get('seconds'))}" + (f", about {miles:g} miles" if miles >= 0.1 else "")
+    return (f'<section><h2><span class="at">{_when(job["at"], "%H:%M")}</span>Road test</h2><p class="lead">{lead}.</p>'
+            + (f'<p class="warn">{why}</p>' if why else "") + f'<table class="tests road">{"".join(rows)}</table></section>')
+
+
 def _job_html(job, rep):
     kind, r = job["kind"], job.get("result") or {}
+    if kind == "road_test":
+        return _road_html(job)
     title = {"engine_read": "Engine ECU, fault codes read", "engine_clear": "Engine ECU, fault codes cleared",
              "abs_read": "ABS, fault codes read", "abs_clear": "ABS, fault codes cleared"}.get(kind)
     if not title:
@@ -4115,7 +4478,8 @@ def report_html(rep):
     rows = "".join(f"<tr><th>{k}</th><td>{v}</td></tr>" for k, v in facts)
     reg_html = f'<div class="reg">{html.escape(reg)}</div>' if reg else '<div class="reg none">No reg entered</div>'
     tested = [j["kind"] in TEST_JOBS for j in jobs]
-    title = "Test report" if tested and all(tested) else "Fault report"
+    title = "Road test report" if any(j["kind"] == "road_test" for j in jobs) else \
+        "Test report" if tested and all(tested) else "Fault report"
     body = (f'<div class="head"><div><h1>{title}</h1><p class="sub">Land Rover {html.escape(model_name(HISTORY.vehicle()))}</p></div>{reg_html}</div>'
             f'<table class="facts">{rows}</table>' + _jobs_html(rep) +
             '<p class="foot">Saved by the Td5 launcher. Fault codes are as the engine ECU and ABS unit reported '
@@ -4316,19 +4680,20 @@ class History:
         """Save a finished job. Returns the report's id, or None if there was nothing worth saving."""
         return (self.add_job(kind, result) or {}).get("id")
 
-    def add_job(self, kind, result):
-        """add(), but returns {"id", "seq"}: the report, and the job's number in it. Called from the
-        job's thread, so it never raises."""
+    def add_job(self, kind, result, at=None):
+        """add(), but returns {"id", "seq"}: the report, and the job's number in it. at: when it
+        began, if that isn't now. A road test always starts a report, so it's one page with its fault
+        read, not the end of an earlier check's. Called from the job's thread, so it never raises."""
         try:
             if not result or not KEEP_JOB[kind](result):
                 return None
-            job = {"kind": kind, "at": time.time(), "clock_ok": clock_synced() is True,
+            job = {"kind": kind, "at": at or time.time(), "clock_ok": clock_synced() is True,
                    "result": {k: v for k, v in result.items() if k not in DROP_KEYS}}
             ecu = (ECU.state().get("saved") or {}).get("info")
             with self.lock:
                 ids = self._ids()
                 rep = None
-                if ids:
+                if ids and kind != "road_test":
                     try:
                         last = self.get(ids[0])
                         if 0 <= job["at"] - (last.get("updated") or 0) < REPORT_GAP:
@@ -4345,12 +4710,12 @@ class History:
                 try:
                     if kind in TEST_JOBS:
                         job["worked"] = None      # until someone says
-                    else:
+                    elif kind != "road_test":
                         job["changes"] = fault_changes(job, earlier)
                 except Exception as e:  # noqa: BLE001 - an odd old report mustn't stop this one being saved
                     print(f"td5-launcher: couldn't compare with the last check: {type(e).__name__}: {e}", file=sys.stderr)
                 rep["jobs"].append(job)
-                rep["updated"] = job["at"]
+                rep["updated"] = time.time() if at else job["at"]
                 if ecu:
                     rep["ecu"] = ecu
                 write_json(self._path(rep["id"]), rep)
@@ -4359,6 +4724,20 @@ class History:
         except Exception as e:  # noqa: BLE001
             print(f"td5-launcher: couldn't save the fault history: {type(e).__name__}: {e}", file=sys.stderr)
             return None
+
+    def update_job(self, where, result):
+        """A road test saves itself as it goes: put the newer numbers in its place. False if the
+        report has gone, or can't be written. Never raises."""
+        try:
+            with self.lock:
+                rep = self.get(where["id"])
+                job = next(j for j in rep["jobs"] if j.get("seq") == where["seq"] and j["kind"] == "road_test")
+                job["result"], rep["updated"] = result, time.time()
+                write_json(self._path(rep["id"]), rep)
+                (HISTORY_DIR / f"{rep['id']}.pdf").unlink(missing_ok=True)
+                return True
+        except (LaunchError, OSError, KeyError, TypeError, StopIteration):
+            return False
 
     def listing(self):
         reps, reports, vehicle = [], [], self.vehicle()
@@ -4559,6 +4938,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, ABS.state())
         if self.path == "/api/gauges":
             return self._json(200, GAUGES.state())
+        if self.path == "/api/roadtest":
+            return self._json(200, ROAD.state())
         if self.path == "/api/ecuinfo":
             return self._json(200, ECU.state())
         if self.path == "/api/abstools":
@@ -4677,6 +5058,15 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/gauges/record/stop":
             GAUGES.stop_recording()
             return self._json(200, GAUGES.state())
+        if p == "/api/roadtest/start":
+            ABS_TOOLS.yield_cable()
+            for bench in BENCHES.values():
+                bench.yield_cable()
+            ROAD.start()
+            return self._json(200, ROAD.state())
+        if p == "/api/roadtest/stop":
+            ROAD.stop()
+            return self._json(200, ROAD.state())
         if p == "/api/vehicle":
             return self._json(200, HISTORY.set_vehicle(self.body))
         m = re.fullmatch(r"/api/history/([0-9-]+)/(edit|delete|pdf|usb|test)", p)
@@ -4697,6 +5087,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, HISTORY.drives_to_usb())
         if p == "/api/poweroff":
             GAUGES.stop_recording("The Pi was powered off.")
+            ROAD.closing("The Pi was powered off, so the test ended.")
             MGR.stop()
             code, out = run(["systemctl", "poweroff"], timeout=15)
             if code:
@@ -4775,6 +5166,17 @@ PAGE_TEMPLATE = r"""<!doctype html>
   #night[aria-pressed="true"] { background:var(--bronze); border-color:var(--bronze); color:#fff; }
   #power { color:var(--stop-ink); border-color:var(--stop-line); }
   #power.armed { color:#fff; background:var(--stop); border-color:var(--stop); }
+
+  /* ---- a driving warning: over the header, on any screen, so it covers nothing being read ---- */
+  .alert { position:fixed; inset:0 0 auto 0; z-index:60; height:62px; display:flex; align-items:center; gap:8px; padding:0 10px 0 0;
+           background:var(--amber); color:var(--on-amber); }
+  .alert.stop { background:var(--stop); color:#fff; }
+  .alert-text { flex:1; min-width:0; align-self:stretch; display:flex; align-items:center; gap:14px; padding:0 8px 0 16px;
+                border:0; background:none; text-align:left; line-height:1.15; }
+  .alert-text b { font-size:28px; font-weight:800; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .alert-text span { font-size:18px; font-weight:600; }
+  .alert .btn { flex:none; min-height:46px; border-color:currentColor; background:transparent; }
+  .alert .btn:active { background:rgba(0, 0, 0, .15); }
 
   /* ---- shared pieces ---- */
   main { flex:1; position:relative; min-height:0; }
@@ -5049,9 +5451,9 @@ PAGE_TEMPLATE = r"""<!doctype html>
   .home3 { flex:1; min-height:0; display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; }
   .col { display:flex; flex-direction:column; gap:9px; min-height:0; }
   .col > h2 { margin:0; font-size:17px; font-weight:700; color:var(--muted); }
-  .tile.hero { flex:2.3; }
-  .tile.hero b { font-size:30px; }
-  .tile.hero .desc { margin-top:6px; }
+  .tile.hero { flex:none; padding:10px 14px 12px; }
+  .tile.hero b { font-size:28px; }
+  .tile.hero .desc { margin:0 0 8px; }
   .item { flex:1; min-height:0; max-height:118px; display:grid; grid-template-columns:98px 1fr; align-items:center;
           gap:12px; padding:6px 10px 6px 6px; border:2px solid var(--rivet); border-radius:12px;
           background:var(--paper); text-align:left; }
@@ -5086,6 +5488,20 @@ PAGE_TEMPLATE = r"""<!doctype html>
   .qc-row p { margin:0; font-size:18px; }
   .qc-row .fine { margin-top:2px; font-size:16px; color:var(--muted); }
   .qc-row .btn { min-height:42px; }
+
+  /* ---- road test ---- */
+  .rt-state { min-height:30px; display:flex; align-items:center; justify-content:center; gap:9px; margin:0; font-size:18px; font-weight:500; text-align:center; }
+  .rt-state.ok { color:var(--go-ink); font-weight:700; }
+  .rt-state.amber { color:var(--amber-ink); font-weight:700; }
+  .rt-state.bad { color:var(--stop-ink); font-weight:700; }
+  #rt-steps .step { grid-template-columns:36px 1fr auto; min-height:68px; margin:0; padding:8px 18px 8px 14px; }
+  #rt-steps .step b { font-size:21px; }
+  #rt-steps .step small { font-size:17px; }
+  #rt-steps .step.done { border-color:var(--go); background:var(--go-wash); }
+  #rt-steps .step.done .n { background:var(--go); border-color:var(--go); }
+  .rt-now { text-align:right; font-size:26px; font-weight:800; line-height:1.1; font-variant-numeric:tabular-nums; }
+  .rt-now span { display:block; font-size:16px; font-weight:500; color:var(--muted); }
+  #rt-go { min-height:60px; font-size:21px; }
 
   /* ---- benches: output tests and ABS bleed ---- */
   .bench { flex:1; min-height:0; display:grid; grid-template-columns:330px 1fr; gap:14px; }
@@ -5257,6 +5673,11 @@ PAGE_TEMPLATE = r"""<!doctype html>
     </svg><span class="lbl">Power off</span>
   </button>
 </header>
+<div class="alert" id="alert" role="alert" hidden>
+  <button type="button" class="alert-text" id="alert-text"><b></b><span></span></button>
+  <button type="button" class="btn" id="alert-gauges">Gauges</button>
+  <button type="button" class="btn" id="alert-hide">Hide</button>
+</div>
 <main>
   <section id="chooser" class="panel">
     <div class="home3">
@@ -5264,8 +5685,12 @@ PAGE_TEMPLATE = r"""<!doctype html>
         <button type="button" class="tile hero" id="open-quick">
           <span class="lamp sm" id="lamp-quick">Not run</span>
           <b>Quick check</b>
-          <span class="desc">Engine and ABS fault codes, battery and coolant.</span>
+          <span class="desc">Faults, battery and coolant.</span>
           <span class="go">Run it</span>
+        </button>
+        <button type="button" class="item" id="open-road">
+          <span class="lamp" id="lamp-road">Not run</span>
+          <span><b>Road test</b><span class="desc">Drive, then a one page report.</span></span>
         </button>
         <button type="button" class="item" id="open-faults">
           <span class="lamp" id="lamp-faults">Not read</span>
@@ -5342,6 +5767,20 @@ PAGE_TEMPLATE = r"""<!doctype html>
     </div>
     <ul class="pre" id="qc-pre"><li>Ignition on</li><li>Engine off or idling</li><li>About two minutes</li></ul>
     <div class="qc" id="qc-list"></div>
+  </section>
+
+  <section id="road" class="panel work" hidden>
+    <div class="panel-head">
+      <button type="button" class="btn back">Back</button>
+      <h1>Road test</h1>
+      <div class="head-btns">
+        <button type="button" class="btn" data-more="road">More</button>
+        <button type="button" class="btn" id="rt-report" hidden>Report</button>
+      </div>
+    </div>
+    <p class="rt-state" id="rt-state"></p>
+    <ol class="steps" id="rt-steps"></ol>
+    <button type="button" class="btn primary" id="rt-go">Start</button>
   </section>
 
   <section id="outputs" class="panel work" hidden>
@@ -5761,7 +6200,7 @@ const REOPEN = {
   brake: () => openBrake(), ecu: () => openEcu(), outputs: () => openBench("engine"), bleed: () => openBench("abs"),
   gauges: () => openGauges(), network: () => openNetwork(), updates: () => openUpdates(),
   abslive: () => openAbsLive(), abstool: () => openAbsJob(absJob), history: () => openHistory(),
-  storage: () => openStorage(), drops: () => openDrops(), vehicle: () => openVehicle(),
+  storage: () => openStorage(), drops: () => openDrops(), vehicle: () => openVehicle(), road: () => openRoad(),
 };
 let here = "chooser", backing = null;
 const cameFrom = {};
@@ -5778,7 +6217,7 @@ function show(which) {
     here = which;
   }
   for (const id of ["chooser", "gauges", "network", "brake", "abs", "abstool", "abslive", "ecu", "faults", "quick",
-                    "outputs", "bleed", "updates", "history", "drops", "storage", "vehicle", "message"]) $("#" + id).hidden = which !== id;
+                    "road", "outputs", "bleed", "updates", "history", "drops", "storage", "vehicle", "message"]) $("#" + id).hidden = which !== id;
   // Leaving a bench's screen lets go of its unit (the Pi also does after 20 s unseen).
   if (bench.key && which !== (bench.key === "engine" ? "outputs" : "bleed")) {
     api(`/api/bench/${bench.key}/disconnect`, "POST").catch(() => {});
@@ -5921,13 +6360,14 @@ function absLamp(st, idle = "Not run") {
 async function goHome() {
   stopPolling(); busy = false;
   show("chooser");
-  const [st, bt, abs, ecu, eng, tools, ob, bb] = await Promise.all(["/api/status", "/api/braketest", "/api/abscheck",
-    "/api/ecuinfo", "/api/enginefaults", "/api/abstools", "/api/bench/engine", "/api/bench/abs"]
+  const [st, bt, abs, ecu, eng, tools, ob, bb, road] = await Promise.all(["/api/status", "/api/braketest", "/api/abscheck",
+    "/api/ecuinfo", "/api/enginefaults", "/api/abstools", "/api/bench/engine", "/api/bench/abs", "/api/roadtest"]
     .map((p) => api(p).catch(() => null)).concat(recall()));
   const running = st && st.tool && st.state !== "exited" ? st.tool : null;
-  $("#running").textContent = !running ? ""
+  const testing = !!(road && road.running);
+  $("#running").textContent = testing ? "Road test running" : !running ? ""
     : running === "openhood" && !ohPage ? "Gauges are running" : `${NAMES[running]} is running`;
-  $("#stop").hidden = !running;
+  $("#stop").hidden = !running || testing;         // a road test has its own Stop
   $("#other-tools").hidden = !!running;            // room for what's running
   toolTabs(running);
   const engine = orLast(eng, lastOne("engine")), [src, brakes] = absNow(abs, tools);
@@ -5936,6 +6376,8 @@ async function goHome() {
   setLamp($("#lamp-ecu"), ecuLamp(ecu));
   setLamp($("#lamp-faults"), faultsLamp(engine, src, brakes));
   setLamp($("#lamp-quick"), quickLamp(engine, src, brakes), "sm");
+  setLamp($("#lamp-road"), testing ? ["pass", "Running"]
+    : road && road.last && road.last.saved ? ["", roadLength(road.last.result.seconds)] : orDated(["", "Not run"], "road", (l) => ["", roadLength(l.seconds)]));
   const outs = benchHomeLamp(ob), said = (l) => l.failed ? ["check", `${l.failed} didn't work`]
     : l.worked ? ["pass", `${l.worked} worked`] : ["", "Done"];
   setLamp($("#lamp-outputs"), outs[1] === "Done" && lastOne("outputs") ? said(lastOne("outputs")) : orDated(outs, "outputs", said));
@@ -5964,7 +6406,9 @@ function renderHealth(h, asked = Date.now()) {
   runId = runId || h.run;
   lastHealth = h;
   setVehicle(h.vehicle);
-  chip("#chip-rec", num(h.recording) ? `Rec ${clock(h.recording)}` : null, "bad");
+  renderAlerts(h.warnings);
+  const rec = num(h.recording);
+  chip("#chip-rec", rec ? `Rec ${clock(h.recording)}` : num(h.road) ? `Road test ${clock(h.road)}` : null, rec ? "bad" : "ok");
   chip("#chip-cable", h.cable ? "Cable" : "No cable", h.cable ? "ok" : "");
   const p = h.power;
   if (!p) chip("#chip-power", null);
@@ -5985,6 +6429,59 @@ function renderHealth(h, asked = Date.now()) {
   if (h.brightness !== null) $("#bright-val").textContent = `${h.brightness}%`;
   if (!$("#network").hidden) renderNetwork();
 }
+
+/* ---- driving warnings: hot coolant, not charging, or nothing watching any more ---- */
+// The Pi works them out from the live values while openhood is connected, whichever screen is open.
+const NO_OIL = "<p>There's no oil pressure in the engine ECU's data, so this can't warn you about it. Watch the red oil lamp on the dash.</p>";
+const TOO_HOT_HELP = "<ol><li>Ease off, and stop somewhere safe.</li><li>Until then, put the heater on full with its fan on. It takes heat out of the engine.</li>" +
+  "<li>Once stopped, let it idle for a minute. If it's still climbing, switch off.</li>" +
+  "<li>Leave the coolant cap alone until it's cold. It's under pressure, and it scalds.</li>" +
+  "<li>Then check the level, the hoses, the radiator, the fan and the belt.</li></ol>" +
+  "<p>A reading that jumps in one go, while the dash gauge stays put, is more likely the sensor or its wiring.</p>";
+const ALERTS = {
+  coolant: {
+    stop: (v) => [`Too hot: ${Math.round(v)} °C`, "Stop as soon as it's safe.", TOO_HOT_HELP],
+    warn: (v) => [`Getting hot: ${Math.round(v)} °C`, "Ease off and keep an eye on it.", TOO_HOT_HELP],
+  },
+  charging: {
+    warn: (v) => [`Not charging: ${v.toFixed(1)} V`, "Don't switch off until you're somewhere safe.",
+      "<ol><li>Turn off what you don't need: the heater fan, heated screen and radio. The engine needs the battery to run.</li>" +
+      "<li>Don't switch the engine off until you're somewhere safe. It may not start again.</li>" +
+      "<li>Heavy steering, a hard brake pedal or a rising temperature as well means the belt has gone. Stop: the coolant pump, the power " +
+      "steering and the brakes' vacuum all need it.</li><li>Then check the belt, the plug and cable on the alternator, and the alternator.</li></ol>" +
+      "<p>With the engine running, 13.2 to 14.8 V is normal.</p>"],
+  },
+  lost: {
+    warn: () => ["Lost the engine ECU", "No warnings until it's back.",
+      "<p>The readings stopped with the engine running. If you've just switched it off, that's why. It keeps trying to reconnect.</p>" +
+      "<ol><li>When you've stopped, push the plug home in the diagnostic socket, and the USB cable in the Pi.</li>" +
+      "<li>For what the Pi found: History, Storage, Lost connections.</li></ol>"],
+  },
+};
+let alertUp = null, hushed = {};       // hushed: what Hide was pressed on, until that warning clears
+function renderAlerts(list) {
+  list = (list || []).filter((w) => ALERTS[w.id] && ALERTS[w.id][w.level]);
+  for (const id of Object.keys(hushed)) if (!list.some((w) => w.id === id)) delete hushed[id];
+  const w = list.find((x) => !hushed[x.id] || (x.level === "stop" && hushed[x.id] !== "stop"));   // worst first; worse again shows again
+  alertUp = w || null;
+  const el = $("#alert");
+  el.hidden = !w;
+  if (!w) return;
+  const [title, text] = ALERTS[w.id][w.level](w.value);
+  el.classList.toggle("stop", w.level === "stop");
+  $("#alert-text b").textContent = title;
+  $("#alert-text span").textContent = text;
+}
+$("#alert-text").addEventListener("click", () => {
+  if (!alertUp) return;
+  const [title, , help] = ALERTS[alertUp.id][alertUp.level](alertUp.value);
+  openSheet(title, help + NO_OIL);
+});
+$("#alert-gauges").addEventListener("click", () => openGauges());
+$("#alert-hide").addEventListener("click", () => {
+  if (alertUp) hushed[alertUp.id] = alertUp.level;
+  renderAlerts(lastHealth && lastHealth.warnings);
+});
 
 // Kept on the Pi, which also puts it in the page as it's served, so there's no white flash.
 let nightTapped = 0;
@@ -6204,6 +6701,13 @@ function openSheet(title, body, foot) {
 function closeSheet() { $("#sheet").hidden = true; }
 
 const MORE = {
+  road: ["Road test", "<p>It listens to the same readings as the gauges, so you can use any screen while it runs. Let a passenger work the screen.</p>" +
+    "<p>The report has the highest engine speed, road speed, boost and temperatures, the charging voltage, the injector balance and any lost " +
+    "connections. Stop then reads the engine's fault codes and shows what's new since the last read.</p>" +
+    "<p>The injector balance only means something warm, idling and standing still, so end the drive with 30 seconds of that.</p>" +
+    "<p>It's saved every 15 seconds, so a power cut only loses the end. Leave the ignition on until the fault codes have been read.</p>" +
+    "<p>While the gauges or a road test are connected, a banner on any screen warns of coolant at 105 °C, an alternator that isn't charging, or a " +
+    "lost connection.</p>" + NO_OIL],
   quick: ["Quick check", "<p>It reads the engine ECU's fault codes, the battery voltage and the coolant temperature, then the ABS unit's " +
     "fault codes. It only reads.</p><p>The ABS unit can take a minute or more to wake. If it doesn't answer, turn the key off, then on, " +
     "and run it again before driving.</p><p>Battery: about 12.4 V or more is charged with the engine off. With it running, 13.2 to 14.8 V " +
@@ -7197,7 +7701,25 @@ async function addMark(label) {
   }
 }
 
+// Where the connection to the engine ECU has got to: [words, colour].
+function linkWords(g) {
+  const live = g.tool === "ready" && g.status === "connected" && g.age !== null && g.age < 4;
+  // Why it dropped, if the Pi found something at its own end: its power, or the USB cable.
+  const why = g.drop && /power|cable|both/.test(g.drop.cause) ? g.drop.title : "";
+  if (g.tool === "exited") return [why ? `${why}, and openhood stopped. Check it, then try again.`
+    : "openhood stopped. Check the cable, then try again.", "bad"];
+  if (g.tool !== "ready") return [g.note || "Starting openhood…", ""];
+  if (g.status === "failed" && /last session open/.test(g.error || ""))
+    return ["The engine ECU still has its last session open. Waiting…", "amber"];
+  if (why && g.status !== "connected") return [`Lost the engine ECU: ${why[0].toLowerCase()}${why.slice(1)}. Reconnecting…`, "bad"];
+  if (g.status === "failed") return [`No answer from the engine ECU${g.error ? `: ${g.error.replace(/\.$/, "")}` : ""}. Is the ignition on? Still trying.`, "amber"];
+  if (g.status === "lost") return ["Lost the engine ECU. Reconnecting…", "amber"];
+  if (g.status !== "connected") return ["Connecting to the engine ECU. Ignition on?", ""];
+  if (!live) return ["Connected, waiting for readings…", "amber"];
+  return [g.recording ? "Live" : "Live from the engine ECU", "ok"];
+}
 function renderGauges(g) {
+  renderAlerts(g.warnings);
   $("#g-retry").hidden = g.tool !== "exited";
   const f = $("#g-faults");
   f.hidden = !g.faults;
@@ -7208,19 +7730,7 @@ function renderGauges(g) {
   setGaugeValues(v);
   renderCheck(v, g.dropped);
   renderRec(g);
-  // Why it dropped, if the Pi found something at its own end: its power, or the USB cable.
-  const why = g.drop && /power|cable|both/.test(g.drop.cause) ? g.drop.title : "";
-  if (g.tool === "exited") return gaugeState(why ? `${why}, and openhood stopped. Check it, then try again.`
-    : "openhood stopped. Check the cable, then try again.", "bad");
-  if (g.tool !== "ready") return gaugeState(g.note || "Starting openhood…", "");
-  if (g.status === "failed" && /last session open/.test(g.error || ""))
-    return gaugeState("The engine ECU still has its last session open. Waiting…", "amber");
-  if (why && g.status !== "connected") return gaugeState(`Lost the engine ECU: ${why[0].toLowerCase()}${why.slice(1)}. Reconnecting…`, "bad");
-  if (g.status === "failed") return gaugeState(`No answer from the engine ECU${g.error ? `: ${g.error.replace(/\.$/, "")}` : ""}. Is the ignition on? Still trying.`, "amber");
-  if (g.status === "lost") return gaugeState("Lost the engine ECU. Reconnecting…", "amber");
-  if (g.status !== "connected") return gaugeState("Connecting to the engine ECU. Ignition on?", "");
-  if (!live) return gaugeState("Connected, waiting for readings…", "amber");
-  gaugeState(g.recording ? "Live" : "Live from the engine ECU", "ok");
+  gaugeState(...linkWords(g));
 }
 
 async function openGauges() {
@@ -7573,6 +8083,80 @@ async function runQuick() {
   await qcTick();
 }
 
+/* ---- road test: start, drive, stop, then one page in History ---- */
+const rt = { ending: false, busy: false };      // ending: Stop was pressed here, so the report opens by itself
+const roadLength = (s) => (s < 90 ? `${s} s` : `${Math.round(s / 60)} min`);
+const roadWords = (r) => roadLength(r.seconds || 0) + (r.miles >= 0.1 ? `, ${r.miles} miles` : "");
+function roadSteps(st, reading) {
+  const r = st.so_far || (reading ? st.last.result : null), now = st.now || {}, warm = st.wanted.warm, idle = st.wanted.idle;
+  const top = r && r.peaks.coolant;
+  return [
+    ["Warm it up", `To ${warm} °C.`, num(top) && top >= warm, num(now.coolant) ? `${Math.round(now.coolant)} °C` : "", ""],
+    ["Drive a few miles", "One hard pull, if it's safe, shows the boost.", !!r && r.miles >= 2, r && r.seconds ? `${r.miles} miles` : "", r && r.seconds ? clock(r.seconds) : ""],
+    ["Park and let it idle", `${idle} seconds, warm, for the injector balance.`, !!r && r.idle >= idle, r && r.idle ? `${Math.min(r.idle, idle)} s` : "", ""],
+    ["Press Stop, ignition still on", "It reads the engine's fault codes, then shows the report.", false, "", ""],
+  ];
+}
+function renderRoad(st, eng) {
+  const last = st.last, reading = !!(last && last.faults === "reading" && eng && eng.running);
+  let words = ["Ignition on, then press Start.", ""];
+  if (st.running) {
+    renderAlerts(st.gauges.warnings);
+    words = linkWords(st.gauges);
+    if (words[1] === "ok") words = ["Running. You can use any screen.", "ok"];
+  } else if (reading) words = ["Saved. Reading the engine's fault codes, about 30 seconds…", "ok"];
+  else if (last && !last.saved) words = ["Not saved: it needs 10 seconds of readings from the engine ECU.", "amber"];
+  else if (last && last.faults !== "reading")
+    words = [`Saved. ${last.faults ? `The fault codes weren't read: ${last.faults}` : last.result.ended}`, "amber"];
+  else if (last && eng && eng.error) words = [`Saved, but the fault codes weren't read: ${eng.error}`, "amber"];
+  else if (last || lastOne("road")) words = [`Last one: ${roadWords(last ? last.result : lastOne("road"))}${last ? "" : `, ${shortWhen(lastOne("road"))}`}.`, ""];
+  const el = $("#rt-state");
+  el.className = "rt-state" + (words[1] ? ` ${words[1]}` : "");
+  el.textContent = words[0];
+  put($("#rt-steps"), roadSteps(st, reading).map(([title, text, done, big, small], i) =>
+    `<li class="step${done ? " done" : ""}"><span class="n">${done ? "✓" : i + 1}</span><div><b>${esc(title)}</b><small>${esc(text)}</small></div>` +
+    `<div class="rt-now">${esc(big)}${small ? `<span>${esc(small)}</span>` : ""}</div></li>`).join(""));
+  const go = $("#rt-go");
+  go.disabled = rt.busy || reading;
+  go.textContent = st.running ? "Stop" : reading ? "Reading the fault codes…" : last || lastOne("road") ? "Start a new one" : "Start";
+  go.classList.toggle("danger", st.running);
+  go.classList.toggle("solid", st.running);
+  const saved = (last && last.saved && last.saved.id) || (!last && lastOne("road") && lastOne("road").id);
+  reportButton("#rt-report", st.running || reading ? null : saved);
+  if (rt.ending && last && last.saved && last.faults === "reading" && eng && !eng.running) {
+    rt.ending = false;
+    if (!eng.error) openHistory(last.saved.id);
+  }
+}
+async function roadTick() {
+  let st, eng;
+  try { [st, eng] = await Promise.all([api("/api/roadtest"), api("/api/enginefaults")]); } catch (e) { return; }
+  if (!$("#road").hidden && !rt.busy) renderRoad(st, eng);
+}
+async function openRoad() {
+  stopPolling();
+  rt.ending = rt.busy = false;
+  show("road");
+  await recall();
+  await roadTick();
+  if ($("#road").hidden) return;
+  stopPolling();
+  poll = setInterval(roadTick, 1000);
+}
+async function roadGo() {
+  const stop = $("#rt-go").textContent === "Stop", asked = $("#rt-go");
+  rt.busy = asked.disabled = true;
+  if (!stop) { setActive(null); clearView(); }
+  try { await api(`/api/roadtest/${stop ? "stop" : "start"}`, "POST"); rt.ending = stop; }
+  catch (e) { rt.busy = false; return message(stop ? "Couldn't stop the road test" : "Couldn't start the road test", e.message, e.log, openRoad); }
+  rt.busy = false;
+  refreshHealth();
+  await roadTick();
+}
+$("#open-road").addEventListener("click", openRoad);
+$("#rt-go").addEventListener("click", roadGo);
+$("#rt-report").addEventListener("click", (ev) => openHistory(ev.currentTarget.dataset.id));
+
 /* ---- benches: output tests on the engine ECU, and the ABS bleed ---- */
 /* ---- History: every fault read, clear and test, saved as reports ---- */
 // The Pi saves them by itself; this screen lists them, shows one, and makes PDFs and USB copies.
@@ -7610,7 +8194,7 @@ function testsText(t) {
 function histItem(r) {
   const who = [r.reg, r.mileage !== null && r.mileage !== undefined && `${r.mileage.toLocaleString("en-GB")} miles`]
     .filter(Boolean).join(", ") || "No reg";
-  const what = [unitText("Engine", r.engine), unitText("ABS", r.abs), testsText(r.tests)].filter(Boolean).join(". ") +
+  const what = [r.road && `Road test: ${roadWords(r.road)}`, unitText("Engine", r.engine), unitText("ABS", r.abs), testsText(r.tests)].filter(Boolean).join(". ") +
     (r.jobs.some((k) => k.endsWith("_clear")) ? ". Cleared" : "");
   return `<li><button type="button" class="hist-item" data-hist="${esc(r.id)}" aria-current="${r.id === hist.id}">` +
     `<span class="dot ${histDot(r)}"></span><span><b>${esc(fmtWhen(r.started))}</b><span>${esc(who)}</span>` +
@@ -8106,7 +8690,7 @@ $("#mp-keys").addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-i]");
   if (b) addMark(markNames[+b.dataset.i]);
 });
-$("#chip-rec").addEventListener("click", openGauges);
+$("#chip-rec").addEventListener("click", () => (lastHealth && num(lastHealth.recording) ? openGauges() : openRoad()));
 $("#peak-reset").addEventListener("click", () => { resetSession(); });
 document.querySelectorAll("[data-gpage]").forEach((b) => b.addEventListener("click", () => showGaugePage(b.dataset.gpage)));
 document.querySelectorAll("[data-tool]").forEach((b) => b.addEventListener("click", () => launch(b.dataset.tool)));
@@ -9092,6 +9676,7 @@ def main():
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
 
     def shutdown(*_):
+        ROAD.closing("The launcher was stopped, so the test ended.")
         MGR.stop()
         threading.Thread(target=server.shutdown, daemon=True).start()
 

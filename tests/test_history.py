@@ -648,7 +648,7 @@ def test_a_job_from_a_newer_launcher_doesnt_break_the_report(launcher, hist):
     rid = hist.add("abs_read", ABS_READ)
     path = launcher.HISTORY_DIR / f"{rid}.json"
     rep = json.loads(path.read_text())
-    rep["jobs"].append({"kind": "road_test", "at": rep["updated"], "clock_ok": True, "seq": 2,
+    rep["jobs"].append({"kind": "wheel_test", "at": rep["updated"], "clock_ok": True, "seq": 2,
                         "result": {"after": {"current": "00", "logged": "00"}}})
     path.write_text(json.dumps(rep))
     page = launcher.report_html(hist.get(rid))
@@ -821,7 +821,7 @@ def test_a_broken_report_doesnt_stop_the_next_one_saving(launcher, hist, capsys)
 
 def test_nothing_saved_yet(hist):
     listing = hist.listing()
-    assert listing["last"] == dict.fromkeys(("engine", "abs", "pump", "outputs", "brake", "bleed"))
+    assert listing["last"] == dict.fromkeys(("engine", "abs", "pump", "outputs", "road", "brake", "bleed"))
     assert listing["seen"] == {"engine": {"checks": 0, "faults": {}}, "abs": {"checks": 0, "faults": {}}}
 
 

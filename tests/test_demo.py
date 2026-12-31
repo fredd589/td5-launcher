@@ -170,7 +170,10 @@ def test_demo_asks_if_a_test_worked(demo):
     wait_text(page, "#lamp-outputs", "1 didn't work", timeout=5000)      # Home follows the answers
     page.click("#open-history")
     wait_text(page, "#hist-list", "Tests: \\d+ worked")
-    assert "Engine ECU, output tests" in (page.get_attribute("#hist-frame", "srcdoc") or "")
+    assert "Road test report" in (page.get_attribute("#hist-frame", "srcdoc") or "")     # the newest one
+    page.locator("#hist-list li", has_text="Tests:").first.locator("button").first.click()
+    page.wait_for_function("() => (document.querySelector('#hist-frame').getAttribute('srcdoc') || '')"
+                           ".includes('Engine ECU, output tests')", timeout=5000)
     assert not page.errors and not page.leaked, (page.errors, page.leaked)
 
 

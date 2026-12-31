@@ -184,6 +184,20 @@ def gauges_tour(page):
     page.wait_for_timeout(1500)
 
 
+def road_tour(page):
+    """A short road test: a drive, then a warm idle long enough to tick it off."""
+    ts.road_start(page)
+    page.click("#rt-go")
+    ts.wait_api(page, "/api/roadtest", lambda st: st["running"] and (st["seconds"] or 0) >= 20)
+    ts.gaugevals(**ts.WARM_IDLE)
+    ts.wait_api(page, "/api/roadtest", lambda st: st["so_far"]["idle"] >= 31)
+    page.wait_for_timeout(1500)
+    page.click("#rt-go")
+    page.wait_for_selector("#history:not([hidden])", timeout=90000)
+    ts.gaugevals()
+    page.wait_for_timeout(1500)
+
+
 def history_tour(page):
     ts.history(page)
     ts.history_mileage(page)
@@ -213,6 +227,7 @@ def test_record_the_demo(rec_page):
     ts.bleed_done(page)
     bleed_tour(page)
     gauges_tour(page)
+    road_tour(page)
     ts.network(page)
     page.wait_for_timeout(1500)
     history_tour(page)
