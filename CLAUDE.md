@@ -34,7 +34,7 @@ and protocol specifics, not shell basics. It was built on, and tested against, t
 |---|---|
 | `launcher.py` | The whole app, deployed as one file to `~/td5-launcher/launcher.py`. Stdlib-only Python HTTP server on 127.0.0.1:8000; Chromium shows it. The page is embedded as `PAGE_TEMPLATE`. |
 | `src/page.html` | The page source (HTML, CSS, plain JS, inline SVG, embedded Fira Sans). Edit here, then run `tools/splice.py`. |
-| `td5-setup.sh` | Pi setup: touch fix, openhood, discovery2-diag update (not the first clone), backlight, shutdown button, fallback hotspot, and the clone the launcher updates from (public HTTPS by default; a read-only deploy key for a private fork's SSH address in `TD5_REPO`). Not the kiosk autostart. |
+| `td5-setup.sh` | Pi setup, all of it after flashing the card: copies `launcher.py` out of the clone if there's none yet, touch fix, openhood, discovery2-diag (clone or update), backlight, shutdown button, fallback hotspot, and the clone the launcher updates from (public HTTPS by default; a read-only deploy key for a private fork's SSH address in `TD5_REPO`), and the kiosk autostart if there's none. `tests/test_setup.py` runs it on a pretend Pi. |
 | `README.md`, `INSTALL.md` | The public page (features, supported vehicles, safety, credits), and setting up, updating and troubleshooting the Pi. |
 | `LICENSE`, `LICENSES/` | GPL-3.0 for the project; the SIL OFL 1.1 for the embedded Fira Sans. New source files get the same SPDX header as `launcher.py`. |
 | `tools/splice.py` | Copies `src/page.html` into `launcher.py`, and refreshes the online demo's copy of the page. |
@@ -367,7 +367,7 @@ Leijoma/discovery2-diag#6. Read with their own read-only script and a scope, not
 Full steps, rollback and troubleshooting are in `INSTALL.md`. On the Pi's hotspot (Td5-Pi) the Pi
 is 10.42.0.1.
 
-The Pi updates itself from GitHub: `~/td5-launcher/repo` is a clone (made in INSTALL.md step 3, or
+The Pi updates itself from GitHub: `~/td5-launcher/repo` is a clone (made in INSTALL.md step 2, or
 by `td5-setup.sh`), following `main` unless switched. The Update screen (or
 `python3 ~/td5-launcher/launcher.py --check | --update | --rollback` over SSH) takes that branch's
 `launcher.py`, trial-runs it on a spare port (`TD5_PORT`), backs up the old one to

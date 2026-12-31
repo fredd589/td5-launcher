@@ -123,16 +123,22 @@ and **ABS**.
 
 ## Install
 
-**[INSTALL.md](INSTALL.md)** has every command, from a fresh card to the launcher on the screen. In
-short, all on the Pi after the first step:
+1. Flash Raspberry Pi OS (64-bit, with the desktop), boot it online and SSH in.
+2. Run this. It gets everything, including
+   [discovery2-diag](https://github.com/Leijoma/discovery2-diag) and openhood, and sets the
+   launcher to open at login:
 
-1. Flash Raspberry Pi OS (64-bit, with the desktop), boot it and SSH in.
-2. Clone [discovery2-diag](https://github.com/Leijoma/discovery2-diag).
-3. Clone this repo into `~/td5-launcher/repo`, and copy `launcher.py` out of it into
-   `~/td5-launcher`.
-4. Run `td5-setup.sh` from the clone.
-5. Add the kiosk autostart, then reboot.
-6. On Home, open **Your vehicle** and set the model, air con and rev counter.
+   ```bash
+   sudo apt update && sudo apt install -y git && \
+   git clone https://github.com/fredd589/td5-launcher.git ~/td5-launcher/repo && \
+   bash ~/td5-launcher/repo/td5-setup.sh
+   ```
+
+3. Reboot.
+4. On Home, open **Your vehicle** and set the model, air con and rev counter.
+
+**[INSTALL.md](INSTALL.md)** has the detail: what the script changes, checking it worked, the first
+run in the vehicle and troubleshooting.
 
 After that, new versions come from this repo's `main` branch when you press **Check GitHub** and
 **Install** on the Update screen. Nothing installs by itself.
@@ -279,9 +285,10 @@ It stands on other people's work:
 
 - **[discovery2-diag](https://github.com/Leijoma/discovery2-diag)** by Leijoma: the K-line
   library, the Td5 fault names and the Dashboard. AGPL-3.0-or-later (code) and CC BY-SA 4.0
-  (data). It's installed separately and keeps its own licence.
+  (data). It isn't part of this repo: the setup script downloads it from its own, and it keeps its
+  own licence.
 - **[openhood](https://github.com/tuffjocke/openhood)** by tuffjocke: the live engine data.
-  GPL-3.0. Installed separately from npm.
+  GPL-3.0. The setup script installs it from npm.
 - **[Fira Sans](https://github.com/mozilla/Fira)**, embedded in the page: SIL Open Font License
   1.1, in [LICENSES/OFL-1.1-FiraSans.txt](LICENSES/OFL-1.1-FiraSans.txt).
 
