@@ -498,6 +498,15 @@ def git(*args, timeout=20):
         return 1, str(e)
 
 
+def git_branch():
+    """(exit code, branch) the clone follows. Its full name with the front cut off, as --abbrev-ref says
+    heads/main once there's a tag called main too."""
+    code, ref = git("symbolic-ref", "-q", "HEAD")
+    if code:
+        return git("rev-parse", "--abbrev-ref", "HEAD")      # on no branch: HEAD, or what's wrong
+    return code, ref.removeprefix("refs/heads/")
+
+
 def free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -603,7 +612,7 @@ class SelfUpdate:
                   "ok": self.ok, "last": self.last, "restarting": self.restarting}
         if not st["busy"]:
             st["set_up"] = (REPO_DIR / ".git").exists()
-            code, branch = git("rev-parse", "--abbrev-ref", "HEAD") if st["set_up"] else (1, "")
+            code, branch = git_branch() if st["set_up"] else (1, "")
             st["branch"] = branch if not code else None
             st["installed"] = self.installed()
             st["backups"] = len(self.backups())
@@ -685,7 +694,7 @@ class SelfUpdate:
             self._say(f"Not set up: there's no clone in {REPO_DIR}. Run td5-setup.sh (INSTALL.md, "
                       "Updating the launcher).")
             return False
-        code, branch = git("rev-parse", "--abbrev-ref", "HEAD")
+        code, branch = git_branch()
         if code:
             self._say(f"Couldn't tell which branch the clone follows: {branch}")
             return False
@@ -695,7 +704,7 @@ class SelfUpdate:
             self._say("Couldn't reach GitHub. On the hotspot the Pi has no internet: use home Wi-Fi.")
             self._say("    " + (out.splitlines() or [""])[-1])
             return False
-        code, target = git("rev-parse", f"origin/{branch}")
+        code, target = git("rev-parse", f"refs/remotes/origin/{branch}")
         if code:
             self._say(f"GitHub has no branch {branch} (merged and deleted?). Switch the clone to "
                       "another: git -C ~/td5-launcher/repo switch main")

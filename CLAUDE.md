@@ -376,6 +376,10 @@ whatever is pushed to `main` is what every Pi following it installs: splice and 
 before pushing. Only `launcher.py` is taken; `td5-setup.sh` changes are run by hand. **Never
 deploy to the maintainer's Pi without asking, and back up its `launcher.py` first.**
 
+Pis follow `main`, not GitHub releases, so a release is only a label with notes. **Tag it `v1.1`,
+never the name of a branch:** a tag called `main` stopped every clone that fetched it from finding
+the branch, until `git_branch()`.
+
 By hand (no internet on the Pi):
 
 ```

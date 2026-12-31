@@ -252,7 +252,7 @@ esac
 if [ "$REACHED" = yes ]; then
   if [ -d "$REPO/.git" ]; then
     git -C "$REPO" remote set-url origin "$REPO_URL"
-    UPDATES="ready, following $(git -C "$REPO" rev-parse --abbrev-ref HEAD)"
+    UPDATES="ready, following $(git -C "$REPO" branch --show-current)"
   elif rgit clone -q --branch "$BRANCH" "$REPO_URL" "$REPO"; then
     UPDATES="ready, following $BRANCH"
   else

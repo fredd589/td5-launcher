@@ -228,6 +228,13 @@ the Pi, and leave **Allow write access** off. Back on the Pi, press Enter: it ch
 and points the clone at the fork. A deploy key opens that one repo and nothing else, read-only.
 To take its access away, delete the key on GitHub.
 
+**If Check says GitHub has no branch heads/main**, the clone has picked up a release tag that was
+called `main`, like the branch. Delete the clone's copy of the tag, then Check again:
+
+```bash
+git -C ~/td5-launcher/repo tag -d main
+```
+
 ### By hand
 
 With no internet on the Pi, copy a `launcher.py` across from your computer instead. Back up,
