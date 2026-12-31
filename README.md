@@ -123,12 +123,19 @@ and **ABS**.
 
 ## Install
 
-**[INSTALL.md](INSTALL.md)** takes you from a fresh card to the launcher on the screen. In short:
-flash Raspberry Pi OS, clone [discovery2-diag](https://github.com/Leijoma/discovery2-diag), copy
-`launcher.py` and `td5-setup.sh` across, run the setup script, add the kiosk autostart and
-reboot. After that, the Pi updates itself from this repo's `main` branch from its Update screen.
+**[INSTALL.md](INSTALL.md)** has every command, from a fresh card to the launcher on the screen. In
+short, all on the Pi after the first step:
 
-Once it's running, open **Your vehicle** on Home and set the model, air con and rev counter first.
+1. Flash Raspberry Pi OS (64-bit, with the desktop), boot it and SSH in.
+2. Clone [discovery2-diag](https://github.com/Leijoma/discovery2-diag).
+3. Clone this repo into `~/td5-launcher/repo`, and copy `launcher.py` out of it into
+   `~/td5-launcher`.
+4. Run `td5-setup.sh` from the clone.
+5. Add the kiosk autostart, then reboot.
+6. On Home, open **Your vehicle** and set the model, air con and rev counter.
+
+After that, new versions come from this repo's `main` branch when you press **Check GitHub** and
+**Install** on the Update screen. Nothing installs by itself.
 
 ## Safety
 

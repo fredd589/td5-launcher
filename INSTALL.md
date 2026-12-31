@@ -148,9 +148,10 @@ next online.
 
 ## 7. First run in the vehicle
 
-First, on Home, open **Your vehicle** and choose your model and whether air con is fitted. Without
-air con, the engine ECU always reports the air con fan and clutch drives as faults; with **Not
-fitted** chosen, they show in grey and don't count. You can add the reg here too, for the reports.
+First, on Home, open **Your vehicle** and choose your model, and whether air con and a rev counter
+are fitted. Without air con, the engine ECU always reports the air con fan and clutch drives as
+faults; with **Not fitted** chosen, they show in grey and don't count. With no rev counter, Output
+tests leaves out its sweep. You can add the reg here too, for the reports.
 
 Then ignition on, engine off, cable in. These only read:
 
