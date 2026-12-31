@@ -68,7 +68,7 @@
 
   // ---- what the demo keeps itself: your vehicle, brightness, the history list, gauges and Record
   const vehicle = Object.assign({ reg: "", model: null, aircon: null, revcounter: null }, copy(R.vehicle) || {});
-  let brightness = 100;
+  let brightness = 100, night = false;
   const history = copy(R.history);
   let gaugesFrom = null, rec = null, lastRec = null, recordedLast = null;
   const said = {};      // whether a test worked, as pressed in the demo: "fuel_pump" -> true or false
@@ -101,6 +101,16 @@
   }
 
   const json = (status, body) => [status, body];
+  // Home's lamps follow what you say about a test, as they do on the Pi.
+  function noteLast(src, worked) {
+    const last = history.last || {};
+    if (src === "/api/abstools") { if (last.pump) last.pump.result.worked = worked; return; }
+    if (!last.outputs) return;
+    const all = {};
+    for (const r of resultsIn((current(src) || [])[1])) if (r.saved) all[r.cmd] = r.cmd in said ? said[r.cmd] : r.worked ?? null;
+    const n = (v) => Object.values(all).filter((x) => x === v).length;
+    Object.assign(last.outputs, { worked: n(true), failed: n(false), unknown: n(null) });
+  }
   const refuse = (why) => json(409, { error: `${DEMO} ${why}` });
 
   function get(path) {
@@ -116,7 +126,7 @@
     // A Pi has a 32 GB card, not the test machine's disk.
     if (p === "/api/storage" && out && out.disk) out.disk = { free: 21.6e9, total: 31.3e9 };
     if (p === "/api/health" && out) {
-      Object.assign(out, { vehicle: copy(vehicle), brightness, clock_synced: true,
+      Object.assign(out, { vehicle: copy(vehicle), brightness, night, clock_synced: true,
                            recording: rec ? Math.floor((now() - rec.start) / 1000) : null });
     }
     return json(status, out);
@@ -134,6 +144,11 @@
     if (p === "/api/brightness") {
       brightness = [100, 60, 30, 10].find((l) => l < brightness - 2) ?? 100;
       return json(200, { brightness });
+    }
+    if (p === "/api/night") {
+      if (typeof req.on !== "boolean") return json(409, { error: "Night mode is either on or off." });
+      night = req.on;
+      return json(200, { night });
     }
     if (p === "/api/vehicle") {
       if ("model" in req && !(req.model in MODELS)) return json(409, { error: "Choose a Defender Td5 or a Discovery 2 Td5." });
@@ -186,7 +201,7 @@
       if (typeof req.worked !== "boolean") return json(409, { error: "A test either worked or it didn't." });
       for (const src of ["/api/bench/engine", "/api/abstools"])
         for (const r of resultsIn((current(src) || [])[1]))
-          if (r.saved && r.saved.id === t[1] && r.saved.seq === req.seq) said[r.cmd] = req.worked;
+          if (r.saved && r.saved.id === t[1] && r.saved.seq === req.seq) { said[r.cmd] = req.worked; noteLast(src, req.worked); }
       return json(200, {});
     }
     delete said[p.split("/").pop()];        // running a test again asks again
@@ -231,7 +246,9 @@
     h1{font-size:22px;margin:0 0 8px}</style></head><body><div><h1>${title}</h1><p>${text}</p></div></body></html>`;
   function framePage(src) {
     const m = src.match(/^\/api\/history\/([0-9-]+)\/report/);
-    if (m) return R.reports[m[1]] || note("Not in the demo", "This report wasn't recorded.");
+    const page = m && R.reports[m[1]];
+    if (page) return /[?&]night=1(&|$)/.test(src) ? page.replace('<html lang="en">', '<html lang="en" data-theme="night">') : page;
+    if (m) return note("Not in the demo", "This report wasn't recorded.");
     return note("Not in the demo", "On the Pi, this shows the tool full screen. The online demo only has the launcher's own screens.");
   }
   const srcDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src");

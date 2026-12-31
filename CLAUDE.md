@@ -24,8 +24,8 @@ and protocol specifics, not shell basics. It was built on, and tested against, t
   It changes wording, the report's title, which faults count and which output tests show, never
   what's sent. With the rev counter False, Output tests leaves out `rev_counter` (the page only:
   the backend still accepts it). Air con faults (`kind == "aircon"`) are left out of
-  the counts and shown in grey only when air con is False; when it's None they count, with a hint
-  to set it. openhood's `--car`, the name its own test history is kept under, follows the model
+  the counts and the lists only when air con is False (one line says so); when it's None they count,
+  with a hint to set it. openhood's `--car`, the name its own test history is kept under, follows the model
   (`OPENHOOD_CAR`). Keep new vehicle-specific behaviour behind this setting, not hard-coded.
 
 ## Files
@@ -81,7 +81,20 @@ and protocol specifics, not shell basics. It was built on, and tested against, t
   and `abs_`. An engine fault's number goes in `num`, never `code`: it's different when the fault is
   current and when it's stored, so What's changed goes by the name.
 - **Buttons on screens that poll:** set them with `put()`, which leaves the page alone when nothing
-  has changed. Setting `innerHTML` on every poll loses a tap that's down at that moment.
+  has changed. Setting `innerHTML` on every poll loses a tap that's down at that moment. The faults
+  in every list are buttons too.
+- **What's kept over a restart:** nothing is saved twice. `/api/history` works out `last` (the last
+  engine and ABS job, pump run and output tests) and `seen` (each fault's reports, by the same names
+  as What's changed) from the saved reports. The brake test and the bleeds have no report, so
+  `History.remember` notes their last result in `history/last.json`. The page's `orLast` and `orDated`
+  fill in a screen or lamp that hasn't run since the launcher started, with `from`: it must always
+  show the date, and an outline (`.lamp.was`), never a lit lamp.
+- **What a fault means:** `HELP` in `src/page.html`, matched on the fault's name, with `DRIVES` for the
+  engine ECU's outputs. Checks go in the order to do them, cheapest first. Say what the ECU saw, not
+  what's broken. `tidy()` is only for show: the Pi compares faults by the names as they came.
+- **Night mode:** `~/td5-launcher/screen.json`, POST `/api/night`. The launcher puts
+  `data-theme="night"` in the page as it serves it (`night_page`), and in a report asked for with
+  `night=1`. A PDF is made without it.
 - **Lost connections:** `Dropouts` (`DROPOUTS`) follows the one connection that's up and logs each time
   it's lost to `dropouts.log`. The callers only say `connected`, `lost` or `ended` (the launcher
   closing it itself, which isn't a drop); a thread then compares the Pi with how it was at the
@@ -174,8 +187,8 @@ any new write to either ECU,** and only with exact bytes captured from a real to
   - Five Nanocom "invalid" bits.
 
   After clearing, only the air con ones (and one unnamed bit, byte 25 bit 5) came back in 20 minutes
-  of idling. With Your vehicle set to no air con, the Fault codes screen lists them in grey and
-  doesn't count them. In a later session the fuel pump drive open load was stored again, so it
+  of idling. With Your vehicle set to no air con, the Fault codes screen says so in one
+  line and doesn't count them. In a later session the fuel pump drive open load was stored again, so it
   comes and goes; injector 4 and high speed crank hadn't come back.
 - **Engine faults, 29 Dec 2026:** the fuel pump drive open load (10-02) was stored at the first read.
   Six minutes later it was current too (14-02) with the engine idling at 751 rpm, and straight after
@@ -194,7 +207,8 @@ any new write to either ECU,** and only with exact bytes captured from a real to
   29 Dec it had no current faults, with 01-05 and 01-07 stored again. They cleared, and the ABS and
   traction control lights came back later, though the pump run works (below).
 - **Tests that work on it (29 Dec 2026), as the maintainer heard and saw them:** the ABS pump run
-  (`31 25 08 FA`), the injector click on all five cylinders and the engine warning lamp test. So 01-05
+  (`31 25 08 FA`), the injector click on all five cylinders, and the engine warning lamp, glow plug
+  and temp gauge tests. The fuel pump test hasn't been run on it. So 01-05
   isn't the pump's fuse, relay or a dead motor. Look at its plug, its earth and its voltage under load.
 - **ABS unit:** software KRDE14A0, EBTE87A0, CDDE86C0, KWDE11A0. It answers `21 11` and `21 42` to
   `21 50`. It refuses `21 3B`, `54`, `56` and `58`, which is why the Dashboard's ABS screen keeps
@@ -225,8 +239,8 @@ Leijoma/discovery2-diag#6. Read with their own read-only script and a scope, not
 ## Not yet confirmed
 
 - Whether the `FA` in the pump run `31 25 08 FA` makes it a timed run.
-- On a Defender: the fuel pump, glow plug, rev counter and temp gauge tests, and both bleeds. The
-  bytes are discovery2-diag's captures from the factory tool on a Discovery 2 Td5 and its Wabco unit.
+- On a Defender: the fuel pump and rev counter tests (the reference Defender has no rev counter), and
+  both bleeds. The bytes are discovery2-diag's captures from the factory tool on a Discovery 2 Td5 and its Wabco unit.
   How long each output runs, and whether `49 C4` in the power bleed is a 2.5 s run time (`0x9C4` =
   2500), aren't known.
 - The engine faults' numbers (`fault_number`: byte then bit in the `21 3B` block, both from 1). They're
@@ -247,6 +261,13 @@ Leijoma/discovery2-diag#6. Read with their own read-only script and a scope, not
   assume a model: use Your vehicle where it matters. **No em dashes anywhere, in the UI, the docs or
   in replies to the maintainer:** use commas or hyphens.
 - Temperatures in °C.
+- **Size:** nothing under 15 px, which is 2.3 mm on the glass. Reading text is 16 to 18 px. If words
+  don't fit, cut words, not the size.
+- **Words:** a screen says what to do and what was found. Why, and what the bytes are, goes behind its
+  More button (`MORE`, shown in the sheet by `openSheet`).
+- **Colour:** always from the variables at the top of the page, never written in the markup, so night
+  mode follows. `--ink` is text and lines, `--bronze` is what's filled in, and the `-ink` versions of
+  the status colours are for words. `test_screens.py` checks the size and contrast of all text.
 
 ## Develop and test
 
@@ -311,7 +332,8 @@ Leijoma/discovery2-diag#6. Read with their own read-only script and a scope, not
     reconnects and openhood restarts, the 200 MB limit, Mark, and no recording until it's connected.
   - `test_screens.py`: Playwright at 1000x600 over every screen, Fault codes, Update, History (with
     the keypad, a PDF and a USB copy), Storage, Lost connections, and Record with diagnostic data and Mark included, with screenshots in `test/screens/`.
-    Also that Back goes to the screen you came from (Pump run from Home goes back Home, from ABS
+    Also that no text is under 15 px or too faint by day or at night, that night mode, a fault's
+    details, More and Home's results over a restart work, that Back goes to the screen you came from (Pump run from Home goes back Home, from ABS
     check back to ABS check), Back, Back walks back out, and a slow tap isn't lost to a poll. Needs ports 8000 and 4848 free.
     Skipped without Playwright. The launcher's PDFs use Playwright's Chromium (`TD5_CHROMIUM_BIN`).
     With `TD5_CHROMIUM` pointing at a full Chromium, the browser's own `favicon.ico` 404 fails the
@@ -348,7 +370,9 @@ Logs on the Pi:
   the end of the engine read and clear, the ABS check and the ABS clear, and by `save_test` after
   each output test, injector click and ABS pump run that was sent (not the bleeds or the live view).
 - `~/td5-logs/dropouts.log`: the lost connections, one JSON line each. Cleared with the tool logs.
+- `~/td5-logs/history/last.json`: when the brake test and a bleed were last done, for Home.
 - `~/td5-launcher/vehicle.json`: Your vehicle (model, air con, reg).
+- `~/td5-launcher/screen.json`: night mode, on or off.
 - `~/discovery2-diag/logs`: raw K-line traffic.
 - `~/td5-launcher/ecu-info.json`: the ECU info read.
 
@@ -356,8 +380,8 @@ The Pi has no time source on its hotspot, so log timestamps can be days out.
 
 ## Open work
 
-1. **Confirm on a Defender and a Discovery 2:** both bleeds on a Defender's Wabco unit, the fuel pump,
-   glow plug, rev counter and temp gauge tests, the wheel order (spin a known wheel in Live view),
+1. **Confirm on a Defender and a Discovery 2:** both bleeds on a Defender's Wabco unit, the fuel pump
+   and rev counter tests, the wheel order (spin a known wheel in Live view),
    the shuttle switch bit (press the brake pedal in Live view), the scales, and that the Dashboard
    still reads both units through its guard.
 2. **Pin versions:** use known-good versions of discovery2-diag and openhood. "Update tools" pulls the
